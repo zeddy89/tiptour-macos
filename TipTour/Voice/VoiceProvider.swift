@@ -20,15 +20,17 @@ nonisolated enum VoiceProvider: String, CaseIterable, Identifiable {
     case openAI
     case jev
     case chatGPT
+    case basalt
 
     var id: String { rawValue }
-    var selectsControls: Bool { self == .jev || self == .chatGPT }
+    var selectsControls: Bool { self == .jev || self == .chatGPT || self == .basalt }
     var title: String {
         switch self {
         case .gemini: "Gemini"
         case .openAI: "OpenAI"
         case .jev: "JEV"
         case .chatGPT: "ChatGPT"
+        case .basalt: "Basalt"
         }
     }
     var modelID: String {
@@ -37,6 +39,7 @@ nonisolated enum VoiceProvider: String, CaseIterable, Identifiable {
         case .openAI: "gpt-realtime-2.1"
         case .jev: JevRoute.typeSafe.modelID
         case .chatGPT: "codex"
+        case .basalt: "basalt"
         }
     }
     var modelTitle: String {
@@ -45,6 +48,7 @@ nonisolated enum VoiceProvider: String, CaseIterable, Identifiable {
         case .openAI: "GPT-Realtime 2.1"
         case .jev: "JEV"
         case .chatGPT: "ChatGPT via Codex"
+        case .basalt: "Self-hosted Basalt"
         }
     }
     var keyName: String {
@@ -52,7 +56,7 @@ nonisolated enum VoiceProvider: String, CaseIterable, Identifiable {
         case .gemini: "geminiAPIKey"
         case .openAI: "openAIAPIKey"
         case .jev: JevRoute.typeSafe.keyName
-        case .chatGPT: ""
+        case .chatGPT, .basalt: ""
         }
     }
     var inputSampleRate: Double { self == .openAI ? 24_000 : 16_000 }
@@ -61,7 +65,7 @@ nonisolated enum VoiceProvider: String, CaseIterable, Identifiable {
         case .gemini: URL(string: "https://aistudio.google.com/apikey")
         case .openAI: URL(string: "https://platform.openai.com/api-keys")
         case .jev: JevRoute.typeSafe.keyPageURL
-        case .chatGPT: nil
+        case .chatGPT, .basalt: nil
         }
     }
 

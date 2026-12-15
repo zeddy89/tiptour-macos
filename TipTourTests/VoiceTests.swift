@@ -168,7 +168,7 @@ struct VoiceTests {
     }
 
     @Test func commandProvidersRequireLocalSpeech() async {
-        for provider in [VoiceProvider.jev, .chatGPT] {
+        for provider in [VoiceProvider.jev, .chatGPT, .basalt] {
             #expect(provider.speechInput(nil) == .bundled)
             #expect(provider.speechInput(LocalSpeechModel.catalog[1]) == LocalSpeechModel.catalog[1])
             await #expect(throws: VoiceFailure.self) {
@@ -275,5 +275,79 @@ struct VoiceTests {
         #expect(!matches([100, 50, 160, 65], display: [1512, 0, 1512, 982]))
         #expect(!matches([100, 50, 160, 65], source: "yolo"))
         #expect(!matches([100, 50]))
+    }
+}
+
+struct BasaltTests {
+    private func choices(_ transcript: String) throws -> VoiceChoices {
+        try VoiceChoices(transcript: transcript, candidates: [
+            .init(id: "private-uuid", label: "Save", source: "OCR", box: [1, 2, 3, 4]),
+            .init(id: "file-1", label: "Open", source: "OCR", box: [5, 6, 7, 8]),
+            .init(id: "file-2", label: "Open", source: "OCR", box: [5, 10, 7, 15])
+        ])
+    }
+
+    private func answer(_ content: String, finish: String = "stop") throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": finish, "message": ["content": content]]]])
+    }
+
+    @Test func addressAndPayload() throws {
+        for suffix in ["", "/", "/v1", "/v1/", "/v1/chat/completions"] {
+            let config = try BasaltConfiguration(server: "https://example.org" + suffix, model: " local ")
+            let request = try BasaltDecision.request(choices("Where is Save?"), configuration: config)
+            #expect(request.url?.absoluteString == "https://example.org/v1/chat/completions")
+            let payload = try #require(request.httpBody)
+            let body = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+            #expect(body["model"] as? String == "local")
+            #expect(body["reasoning_effort"] as? String == "none")
+            #expect(!String(decoding: payload, as: UTF8.self).contains("private-uuid"))
+        }
+        for address in ["", "http://example.org", "https://user@host", "https://host?key=foo"] {
+            #expect(throws: VoiceFailure.self) { try BasaltConfiguration(server: address, model: "sample") }
+        }
+    }
+
+    @Test func localRoutingRequiresUnambiguousCommands() throws {
+        #expect(try BasaltDecision.literalChoice(choices("Click Save."))?.target == "item1")
+        #expect(try BasaltDecision.literalChoice(choices("Double-click Save"))?.action == .doubleClick)
+        #expect(try BasaltDecision.literalChoice(choices("Right click save"))?.action == .rightClick)
+        #expect(try BasaltDecision.literalChoice(choices("Click Open")) == nil)
+        #expect(try BasaltDecision.literalChoice(choices("Save")) == nil)
+        #expect(BasaltDecision.shouldStop("Stop listening."))
+        #expect(!BasaltDecision.shouldStop("Click cancel"))
+        #expect(BasaltCommand.parse("Type Good morning!", applicationNames: []) == .type("Good morning!"))
+        #expect(BasaltCommand.parse("Open Notes.", applicationNames: ["Notes"]) == .openApp("Notes"))
+        #expect(BasaltCommand.parse("Open Notes and scroll down", applicationNames: ["Notes"]) == nil)
+        #expect(BasaltCommand.parse("Scroll down.", applicationNames: []) == .scroll("down"))
+    }
+
+    @Test func guidanceCannotBecomeClick() throws {
+        for phrase in ["Where is Save", "Show me Save", "point to Save", "Don't click Save"] {
+            let result = try BasaltDecision.parse(answer("click item1"), choices: choices(phrase))
+            #expect(result.action == .point)
+        }
+        let result = try BasaltDecision.parse(answer("point item1"), choices: choices("Click Save"))
+        #expect(result.action == .point)
+    }
+
+    @Test func rejectsUntrustedOrIncompleteOutput() throws {
+        let options = try choices("Save this document")
+        for invalid in ["none", "type item1", "click item99", "click item1 click item2", "click none", "click private-uuid"] {
+            #expect(throws: VoiceFailure.self) { try BasaltDecision.parse(answer(invalid), choices: options) }
+        }
+        #expect(throws: VoiceFailure.self) { try BasaltDecision.parse(answer("click item1", finish: "length"), choices: options) }
+        let result = try BasaltDecision.parse(answer("click item1"), choices: options)
+        #expect(try options.targetID(for: result) == "private-uuid")
+    }
+
+    @Test func submitsOneCommandAfterShortPause() {
+        var detector = CommandPauseDetector(silenceDuration: 0.36)
+        func submit(level: CGFloat, at time: TimeInterval) -> Bool {
+            detector.shouldSubmit(level: level, at: time)
+        }
+        for time in [0.1, 0.14, 0.18] { #expect(!submit(level: 0.15, at: time)) }
+        #expect(!submit(level: 0, at: 0.51))
+        #expect(submit(level: 0, at: 0.55))
+        #expect(!submit(level: 0, at: 0.65))
     }
 }

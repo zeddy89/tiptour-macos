@@ -41,8 +41,23 @@ enum TipTourDefaults {
     }
 
     static var voiceProvider: VoiceProvider {
-        get { VoiceProvider(rawValue: UserDefaults.standard.string(forKey: "voiceProvider") ?? "") ?? .gemini }
+        get { VoiceProvider(rawValue: UserDefaults.standard.string(forKey: "voiceProvider") ?? "") ?? .basalt }
         set { UserDefaults.standard.set(newValue.rawValue, forKey: "voiceProvider") }
+    }
+
+    static var basaltServer: String {
+        get { UserDefaults.standard.string(forKey: "basaltServer") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "basaltServer") }
+    }
+
+    static var basaltModel: String {
+        get { UserDefaults.standard.string(forKey: "basaltModel") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "basaltModel") }
+    }
+
+    static var keepListening: Bool {
+        get { UserDefaults.standard.object(forKey: "basaltKeepListening") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "basaltKeepListening") }
     }
 
     static var jevRoute: JevRoute {

@@ -14,10 +14,12 @@ struct ProviderSetupView: View {
                 ForEach(VoiceProvider.allCases) { choice in Text(choice.title).tag(choice) }
             }
             .labelsHidden()
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
             .controlSize(showSpeechModels ? .large : .regular)
             .pointerCursor()
-            if provider == .chatGPT {
+            if provider == .basalt {
+                BasaltSetupView(companionManager: companionManager)
+            } else if provider == .chatGPT {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("ChatGPT plan").fontWeight(.semibold)
@@ -65,6 +67,39 @@ struct ProviderSetupView: View {
                 .buttonStyle(.link)
                 .pointerCursor()
         }
+    }
+}
+
+private struct BasaltSetupView: View {
+    @ObservedObject var companionManager: CompanionManager
+    @State private var server = TipTourDefaults.basaltServer
+    @State private var model = TipTourDefaults.basaltModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Self-hosted inference").fontWeight(.semibold)
+            TextField("https://inference.example.com", text: $server)
+                .accessibilityLabel("Basalt server URL")
+            TextField("Model ID", text: $model)
+                .accessibilityLabel("Basalt model ID")
+            Button("Test and save") {
+                companionManager.checkBasalt(server: server, model: model)
+            }
+            .disabled(companionManager.checkingBasalt || server.isEmpty || model.isEmpty)
+            .pointerCursor()
+            if !companionManager.basaltStatus.isEmpty {
+                Text(companionManager.basaltStatus).textSelection(.enabled)
+            }
+            Toggle("Keep listening after each action", isOn: $companionManager.keepListening)
+                .toggleStyle(.switch).controlSize(.small).pointerCursor()
+            Text("Your server receives the transcript, control labels and positions. Audio and images stay on this Mac. Press Esc to stop.")
+                .foregroundStyle(DS.Colors.textSecondary)
+        }
+        .textFieldStyle(.roundedBorder)
+        .font(.system(size: 12))
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(12)
+        .background(DS.Colors.surface1, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 

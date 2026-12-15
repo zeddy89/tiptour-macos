@@ -1,25 +1,32 @@
-# TipTour
+# TipTour Basalt
 
-TipTour is an **open-source alternative to Skydive** for macOS. Use your voice to find controls and take actions across your Mac.
+A macOS menu bar fork of [TipTour](https://github.com/milind-soni/tiptour-macos) with self-hosted voice control. The Mac transcribes speech, reads visible controls and delivers input. Basalt handles requests that need a model. This fork has a separate app identity and omits upstream telemetry, automatic updates and automatic login registration.
 
-Press **Control + Option** and speak. TipTour opens a small floating panel above your work, listens, and shows what it heard. Ask “Where’s Export?” or “Open Notes.” Press **Escape** or click **Stop** to cancel.
+## Get started
 
-<p align="center">
-  <img src="docs/voice.png" alt="TipTour voice panel showing a live transcript and stop button" width="239" />
-</p>
+Build from this branch using the instructions below. The upstream DMG does not contain Basalt support. On a Mac with Apple silicon and macOS 14.2 or later, open the built app and choose **Basalt** under **Settings → Voice**. Enter the HTTPS server URL and the loaded model ID, then click **Test and save**. This sends a sample request with fictitious controls and reports the time it took. The server must accept OpenAI-compatible chat completions without an API key and support disabled reasoning. The endpoint and model are stored in the app’s macOS preferences.
 
-## Install
+Allow Microphone, Accessibility, Screen Recording and the screen content check. Reopen the same copy after granting Screen Recording. Click **Finish setup**.
 
-**[Download TipTour for Mac](https://github.com/milind-soni/tiptour-releases/releases/latest/download/TipTour.dmg)**
+## Try it
 
-1. Open `TipTour.dmg` and drag **TipTour** into **Applications**.
-2. Open TipTour from Applications. It appears in the menu bar.
+Press **Control + Option** in another app. Pause after a command or press the shortcut again to submit. With **Keep listening** enabled, wait for the listening indicator before speaking again. Press **Escape** at any time or say “Stop listening” while listening. Each recording ends after 30 seconds at most.
 
-TipTour is signed and notarized by Apple, so it opens without a security warning. It needs macOS 14.2 or later and a Mac with Apple silicon (M1 or newer). Earlier versions are on the [releases page](https://github.com/milind-soni/tiptour-releases/releases).
+| Say | What happens |
+| --- | --- |
+| “Where is Export?” | Points to the matching visible control |
+| “Click Save” | Uses an exact unique label locally when possible |
+| “Open Notes” | Launches an app by its installed name |
+| “Scroll down” | Scrolls the active app |
+| “Type Hello from my Mac” | Enters the transcript after “Type” into the focused field |
 
-## Set up voice
+**Auto-click** and **Allow desktop actions** must both be on for input. Turn off Auto-click to try pointing first. This build processes one command per turn. It listens again after a successful action, with no audio capture during inference. It does not plan multi-step tasks, remember previous turns or speak replies in Basalt mode.
 
-Open TipTour from the menu bar, choose a provider, then allow Microphone, Accessibility, Screen Recording and Screen Content. Select **Finish setup**. Change providers anytime in **Settings → Voice**.
+### What leaves the Mac
+
+When Basalt needs to choose a control, it gets the transcript and up to 160 labeled controls with detection sources and positions. These labels can include private text. Audio, screenshots and internal target IDs stay on the Mac. A reply must identify an offered control. The app checks the active application and refreshes the target before acting. There is no automatic fallback to a third-party provider.
+
+## Other voice providers
 
 ### Quick voice controls
 
@@ -58,14 +65,17 @@ Local transcription works offline. Provider decisions and spoken replies require
 
 Requires macOS 14.2+, Xcode, CMake and [Rust via rustup](https://rustup.rs/) with Cargo. Tested with Rust 1.97.1. For universal builds, install both Rust targets with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
-Open `tiptour-macos.xcodeproj`, select your signing team, then build and run. Xcode fetches and verifies the pinned [CUA Rust driver 0.76.3](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3) source on the first build. It also builds [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) and downloads the pinned [Whisper Tiny weights](https://huggingface.co/handy-computer/whisper-tiny-gguf) (46 MB) to the ignored cache in `.build/speech`. The build verifies their SHA-256 checksum before bundling them in TipTour.app. You can also build from the terminal.
+Open `tiptour-macos.xcodeproj`, select your signing team or Sign to Run Locally, then build and run. Xcode fetches and verifies the pinned [CUA Rust driver 0.76.3](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3) source on the first build. It also builds [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) and downloads the pinned [Whisper Tiny weights](https://huggingface.co/handy-computer/whisper-tiny-gguf) (46 MB) to the ignored cache in `.build/speech`. The build verifies their SHA-256 checksum before bundling them in TipTour.app. You can also build from the terminal.
 
 ```sh
 xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build
 scripts/test-voice.sh
-cargo test --locked --manifest-path RustDriver/Cargo.toml
+DYLD_LIBRARY_PATH=/usr/lib/swift cargo test --locked --manifest-path RustDriver/Cargo.toml
 ```
 
 For an end-to-end local test, run `scripts/test-local-speech.sh /path/to/Build/Products/Debug` after building. It synthesizes a request and checks the bundled model against the compiled speech engine. The voice tests run without credentials, microphone capture, or an app launch. Build once before running Cargo tests so the pinned CUA source is available. Rebuilding with another signing identity may require granting macOS permissions again.
 
 See the [source layout](docs/source-layout.md), [local harness](docs/tiptour-agent-contract.md), [license](LICENSE), [CUA notices](TipTour/CUA-LICENSE.txt), and [speech licenses](TipTour/SPEECH-LICENSE.txt).
+
+
+For a live test, run `scripts/test-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id`. It synthesizes speech, transcribes it with the bundled model, and checks the server’s response against mock controls three times. It does not capture the screen or execute actions.

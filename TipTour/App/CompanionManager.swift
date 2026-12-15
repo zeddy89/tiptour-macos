@@ -2,7 +2,6 @@ import ApplicationServices
 import AVFoundation
 import Combine
 import Foundation
-import PostHog
 import ScreenCaptureKit
 import SwiftUI
 
@@ -18,6 +17,13 @@ enum CompanionVoiceState {
 final class CompanionManager: ObservableObject {
     @Published private(set) var voiceProvider = TipTourDefaults.voiceProvider
     @Published private(set) var jevRoute = TipTourDefaults.jevRoute
+    @Published private(set) var basaltServer = TipTourDefaults.basaltServer
+    @Published private(set) var basaltModel = TipTourDefaults.basaltModel
+    @Published var keepListening = TipTourDefaults.keepListening {
+        didSet { TipTourDefaults.keepListening = keepListening }
+    }
+    @Published private(set) var basaltStatus = ""
+    @Published private(set) var checkingBasalt = false
     @Published private(set) var codexStatus = "Checking sign-in…"
     @Published private var preferredSpeechModel = TipTourDefaults.speechModel
     var speechModel: LocalSpeechModel? { voiceProvider.speechInput(preferredSpeechModel) }
@@ -30,6 +36,11 @@ final class CompanionManager: ObservableObject {
 
     func refreshProviderKeyStatus() {
         loginCheck?.cancel()
+        checkingBasalt = false
+        if voiceProvider == .basalt {
+            hasVoiceKey = (try? BasaltConfiguration(server: basaltServer, model: basaltModel)) != nil
+            return
+        }
         if voiceProvider == .chatGPT {
             codexStatus = "Checking sign-in…"
             loginCheck = Task {
@@ -62,6 +73,30 @@ final class CompanionManager: ObservableObject {
         voiceProvider = provider
         TipTourDefaults.voiceProvider = provider
         refreshProviderKeyStatus()
+    }
+
+    func checkBasalt(server: String, model: String) {
+        guard voiceProvider == .basalt, voiceState == .idle else { return }
+        loginCheck?.cancel()
+        checkingBasalt = true
+        basaltStatus = "Testing with sample controls…"
+        loginCheck = Task {
+            do {
+                let configuration = try BasaltConfiguration(server: server, model: model)
+                let latency = try await BasaltDecision.check(configuration)
+                try Task.checkCancellation()
+                basaltServer = server.trimmingCharacters(in: .whitespacesAndNewlines)
+                basaltModel = configuration.model
+                TipTourDefaults.basaltServer = basaltServer
+                TipTourDefaults.basaltModel = basaltModel
+                basaltStatus = "Connected · \(latency) ms"
+                hasVoiceKey = true
+            } catch {
+                guard !Task.isCancelled else { return }
+                basaltStatus = error.localizedDescription + " Settings unchanged."
+            }
+            checkingBasalt = false
+        }
     }
 
     func selectJevRoute(_ route: JevRoute) {
@@ -968,7 +1003,6 @@ final class CompanionManager: ObservableObject {
         TipTourDefaults.hasCompletedOnboarding = true
         NotificationCenter.default.post(name: .tipTourDismissPanel, object: nil)
         hasCompletedOnboarding = true
-        TipTourAnalytics.trackOnboardingStarted()
         overlayWindowManager.showOverlay(onScreens: NSScreen.screens, companionManager: self)
         isOverlayVisible = true
     }
@@ -1310,7 +1344,6 @@ final class CompanionManager: ObservableObject {
         let previouslyHadAccessibility = hasAccessibilityPermission
         let previouslyHadScreenRecording = hasScreenRecordingPermission
         let previouslyHadMicrophone = hasMicrophonePermission
-        let previouslyHadAll = allPermissionsGranted
 
         let currentlyHasAccessibility = WindowPositionManager.hasAccessibilityPermission()
         hasAccessibilityPermission = currentlyHasAccessibility
@@ -1334,24 +1367,12 @@ final class CompanionManager: ObservableObject {
             print("🔑 Permissions — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission)")
         }
 
-        if !previouslyHadAccessibility && hasAccessibilityPermission {
-            TipTourAnalytics.trackPermissionGranted(permission: "accessibility")
-        }
-        if !previouslyHadScreenRecording && hasScreenRecordingPermission {
-            TipTourAnalytics.trackPermissionGranted(permission: "screen_recording")
-        }
-        if !previouslyHadMicrophone && hasMicrophonePermission {
-            TipTourAnalytics.trackPermissionGranted(permission: "microphone")
-        }
         // Screen content permission is persisted — once approved it sticks.
         if !hasScreenContentPermission {
             hasScreenContentPermission = TipTourDefaults.hasScreenContentPermission
         }
 
         if !allPermissionsGranted, voiceState != .idle { stopVoiceSession() }
-        if !previouslyHadAll && allPermissionsGranted {
-            TipTourAnalytics.trackAllPermissionsGranted()
-        }
     }
 
     @Published private(set) var isRequestingScreenContent = false
@@ -1378,7 +1399,6 @@ final class CompanionManager: ObservableObject {
                     guard didCapture else { return }
                     hasScreenContentPermission = true
                     TipTourDefaults.hasScreenContentPermission = true
-                    TipTourAnalytics.trackPermissionGranted(permission: "screen_content")
 
                     if hasCompletedOnboarding && hasDesktopPermissions && !isOverlayVisible {
                         overlayWindowManager.hasShownOverlayBefore = true
@@ -1492,9 +1512,7 @@ final class CompanionManager: ObservableObject {
         switch transition {
         case .pressed:
             toggleVoice()
-        case .released:
-            TipTourAnalytics.trackPushToTalkReleased()
-        case .none:
+        case .released, .none:
             break
         }
     }
@@ -2310,6 +2328,10 @@ final class CompanionManager: ObservableObject {
                     guard self.voiceSessionID == voiceSessionID else { return }
                     self.recording = nil
                     lastTranscript = transcript
+                    if voiceProvider == .basalt, BasaltDecision.shouldStop(transcript) {
+                        stopVoiceSession()
+                        return
+                    }
                     if voiceProvider.selectsControls {
                         try await selectSpokenControl(transcript: transcript, sessionID: voiceSessionID)
                         return
@@ -2340,7 +2362,6 @@ final class CompanionManager: ObservableObject {
         clearDetectedElementLocation()
         WorkflowRunner.shared.stop()
         showOnboardingPrompt = false
-        TipTourAnalytics.trackPushToTalkStarted()
         let sessionID = UUID()
         voiceSessionID = sessionID
         voiceState = .starting
@@ -2357,38 +2378,7 @@ final class CompanionManager: ObservableObject {
                     guard speechModel.isInstalled else {
                         throw VoiceFailure("Download \(speechModel.name) in Settings → Voice.")
                     }
-                    let recording = try LocalVoiceRecording()
-                    self.recording = recording
-                    voiceState = .listening
-                    if voiceProvider.selectsControls {
-                        guard let targetApp = NSWorkspace.shared.frontmostApplication,
-                              targetApp.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
-                            throw VoiceFailure("Switch to the app you want to control and try again.")
-                        }
-                        decisionApp = targetApp
-                        decisionStarted = Date()
-                        AccessibilityTreeResolver.userTargetAppOverride = targetApp
-                        scheduleNativeDetectionOverlayRefresh(reason: "spoken control", debounceNanoseconds: 0)
-                    } else {
-                        prepareVoiceContext()
-                    }
-                    recordingMeter = Task {
-                        var pause = CommandPauseDetector()
-                        while !Task.isCancelled, self.voiceSessionID == sessionID {
-                            currentAudioPowerLevel = recording.level
-                            if voiceProvider.selectsControls {
-                                if pause.shouldSubmit(level: currentAudioPowerLevel, at: recording.duration) {
-                                    toggleVoice()
-                                    return
-                                }
-                                if recording.duration >= 30 {
-                                    showVoiceError(VoiceFailure("No clear pause detected. Try a short command."))
-                                    return
-                                }
-                            }
-                            try? await Task.sleep(for: .milliseconds(40))
-                        }
-                    }
+                    try beginRecording(sessionID: sessionID)
                 } else {
                     try await makeBackend().start()
                 }
@@ -2398,10 +2388,61 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    private func beginRecording(sessionID: UUID) throws {
+        guard voiceSessionID == sessionID, !Task.isCancelled else { throw CancellationError() }
+        lastTranscript = nil
+        let recording = try LocalVoiceRecording()
+        self.recording = recording
+        voiceState = .listening
+        if voiceProvider.selectsControls {
+            guard let targetApp = NSWorkspace.shared.frontmostApplication,
+                  targetApp.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                throw VoiceFailure("Switch to the app you want to control and try again.")
+            }
+            decisionApp = targetApp
+            decisionStarted = Date()
+            AccessibilityTreeResolver.userTargetAppOverride = targetApp
+            scheduleNativeDetectionOverlayRefresh(reason: "spoken control", debounceNanoseconds: 0)
+        } else {
+            prepareVoiceContext()
+        }
+        recordingMeter = Task {
+            var pause = CommandPauseDetector(silenceDuration: voiceProvider == .basalt ? 0.36 : 0.55)
+            while !Task.isCancelled, self.voiceSessionID == sessionID {
+                currentAudioPowerLevel = recording.level
+                if voiceProvider.selectsControls {
+                    if pause.shouldSubmit(level: currentAudioPowerLevel, at: recording.duration) {
+                        toggleVoice()
+                        return
+                    }
+                    if recording.duration >= 30 {
+                        if voiceProvider == .basalt {
+                            stopVoiceSession()
+                            return
+                        }
+                        showVoiceError(VoiceFailure("No clear pause detected. Try a short command."))
+                        return
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
     private func selectSpokenControl(transcript: String, sessionID: UUID) async throws {
         guard let app = decisionApp, !app.isTerminated,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
             throw VoiceFailure("The active app changed. Try again.")
+        }
+        if voiceProvider == .basalt,
+           let command = BasaltCommand.parse(transcript, applicationNames: installedApplicationNames()) {
+            guard isAutopilotEnabled, isCuaActionDriverEnabled else {
+                throw VoiceFailure("Enable Auto-click and desktop actions to use this command.")
+            }
+            try await performBasaltCommand(command, in: app)
+            try Task.checkCancellation()
+            try finishControlTurn(sessionID: sessionID)
+            return
         }
         // Reuse the detection that started with the microphone. A long utterance needs a newer frame.
         await detectionOverlayTask?.value
@@ -2418,7 +2459,10 @@ final class CompanionManager: ObservableObject {
             VoiceChoices.Candidate(id: $0.id, label: $0.label, source: $0.source, box: $0.normalizedBox2D)
         })
         let decision: VoiceDecision
-        if voiceProvider == .jev {
+        if voiceProvider == .basalt {
+            let configuration = try BasaltConfiguration(server: basaltServer, model: basaltModel)
+            decision = try await BasaltDecision.choose(choices, configuration: configuration)
+        } else if voiceProvider == .jev {
             let key = KeychainStore.get(forKey: jevRoute.keyName) ?? ""
             decision = try await JevDecision.choose(choices, route: jevRoute, key: key)
         } else {
@@ -2448,9 +2492,55 @@ final class CompanionManager: ObservableObject {
             detectedElementScreenLocation = CGPoint(x: matched.globalCenter[0], y: matched.globalCenter[1])
             detectedElementDisplayFrame = CGRect(x: frame[0], y: frame[1], width: frame[2] - frame[0], height: frame[3] - frame[1])
             detectedElementBubbleText = matched.label
-            try await Task.sleep(for: .seconds(2))
+            try await Task.sleep(for: .milliseconds(voiceProvider == .basalt && keepListening ? 950 : 2000))
         }
-        if voiceSessionID == sessionID { endVoiceSession(cancelWorkflow: false) }
+        try finishControlTurn(sessionID: sessionID)
+    }
+
+    private func installedApplicationNames() -> [String] {
+        ["/Applications", "/System/Applications", "/System/Applications/Utilities"].flatMap { directory in
+            let contents = (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
+            return contents.filter { $0.hasSuffix(".app") }.map { String($0.dropLast(4)) }
+        }
+    }
+
+    private func performBasaltCommand(_ command: BasaltCommand, in app: NSRunningApplication) async throws {
+        let type: WorkflowStep.StepType
+        let label: String
+        var value: String?
+        var direction: String?
+        switch command {
+        case .openApp(let name):
+            type = .openApp
+            label = name
+        case .scroll(let requestedDirection):
+            type = .scroll
+            direction = requestedDirection
+            label = requestedDirection
+        case .type(let text):
+            type = .type
+            label = "Dictation"
+            value = text
+        }
+        let step = WorkflowStep(
+            id: "spoken", type: type, label: label, targetID: nil, targetMark: nil,
+            value: value, direction: direction, amount: nil, by: nil, targetContext: nil,
+            hint: label, hintX: nil, hintY: nil, box2DNormalized: nil, screenNumber: nil
+        )
+        let plan = WorkflowPlan(goal: type.rawValue, app: app.localizedName, steps: [step],
+                                traceID: TipTourActionTrace.makeID(source: "basalt"))
+        let result = await tipTourEngine.submitSingleActionWorkflowPlanAndWait(plan)
+        guard result.ok else { throw VoiceFailure(result.message ?? "Couldn’t finish the command.") }
+    }
+
+    private func finishControlTurn(sessionID: UUID) throws {
+        guard voiceSessionID == sessionID else { return }
+        if voiceProvider == .basalt, keepListening, allPermissionsGranted {
+            clearDetectedElementLocation()
+            try beginRecording(sessionID: sessionID)
+        } else {
+            endVoiceSession(cancelWorkflow: false)
+        }
     }
 
     private func prepareVoiceContext() {

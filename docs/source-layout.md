@@ -3,7 +3,7 @@
 | Directory | Responsibility |
 | --- | --- |
 | `TipTour/App` | Lifecycle, hotkeys, shared state, and session coordination |
-| `TipTour/Voice` | OpenAI Realtime and Gemini Live WebSockets, PCM conversion, playback, local transcription, verified model downloads, JEV and Codex control selection |
+| `TipTour/Voice` | OpenAI Realtime and Gemini Live WebSockets, PCM conversion, playback, local transcription, verified model downloads, Basalt, JEV and Codex control selection |
 | `TipTour/Core` | Shared engine, action requests, highlight source resolution, harness contract |
 | `TipTour/Actions` | Desktop input facade and CUA driver |
 | `TipTour/Workflow` | Action schema, local grounding, execution, pause and validation rules |
@@ -11,7 +11,7 @@
 | `TipTour/Harnesses` | Localhost HTTP access to the engine |
 | `TipTour/Skills` | Portable markdown app guidance and small runtime hints |
 | `TipTour/UI` | Menu bar, Settings, floating voice panel, pointer and detection overlays |
-| `TipTour/Utilities` | Permissions, Keychain, preferences, shortcuts, logging and analytics |
+| `TipTour/Utilities` | Permissions, Keychain, preferences, shortcuts, logging |
 | `RustDriver` | C ABI for CUA macOS input and transcribe.cpp speech recognition |
 
 All providers use the same action engine. Keep provider networking in Voice, execution in the action and workflow layers, and app-specific guidance in markdown skills. Route every action through the engine's permissions and pause checks.

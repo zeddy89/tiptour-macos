@@ -7,9 +7,7 @@
 //  opens a floating panel with companion voice controls.
 //
 
-import ServiceManagement
 import SwiftUI
-import Sparkle
 
 @main
 struct TipTourApp: App {
@@ -30,18 +28,14 @@ struct TipTourApp: App {
 @MainActor
 final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
     private var menuBarPanelManager: MenuBarPanelManager?
-    private let companionManager = CompanionManager()
+    private lazy var companionManager = CompanionManager()
     private var harnessServer: TipTourHarnessServer?
-    private var sparkleUpdaterController: SPUStandardUpdaterController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         print("🎯 TipTour: Starting...")
         print("🎯 TipTour: Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")")
 
         TipTourDefaults.registerDefaults()
-
-        TipTourAnalytics.configure()
-        TipTourAnalytics.trackAppOpened()
 
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
         companionManager.start()
@@ -56,59 +50,10 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate {
                 menuBarPanelManager?.showPanelOnLaunch()
             }
         }
-        registerAsLoginItemIfNeeded()
-        // Sparkle auto-update — only kicks in once SUFeedURL and
-        // SUPublicEDKey are populated in Info.plist (via the
-        // INFOPLIST_KEY_* settings in the project's build settings).
-        // Until then this is a no-op so debug builds don't error.
-        startSparkleUpdater()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         harnessServer?.stop()
         companionManager.stop()
-    }
-
-    /// Registers the app as a login item so it launches automatically on
-    /// startup. Uses SMAppService which shows the app in System Settings >
-    /// General > Login Items, letting the user toggle it off if they want.
-    private func registerAsLoginItemIfNeeded() {
-        let loginItemService = SMAppService.mainApp
-        if loginItemService.status != .enabled {
-            do {
-                try loginItemService.register()
-                print("🎯 TipTour: Registered as login item")
-            } catch {
-                print("⚠️ TipTour: Failed to register as login item: \(error)")
-            }
-        }
-    }
-
-    private func startSparkleUpdater() {
-        // Sparkle reads SUFeedURL + SUPublicEDKey from the bundle's
-        // Info.plist. If they're missing (e.g. local dev build before
-        // Sparkle keys are configured), starting the updater would
-        // throw — short-circuit so debug builds run cleanly.
-        let infoDict = Bundle.main.infoDictionary
-        let hasFeedURL = (infoDict?["SUFeedURL"] as? String)?.isEmpty == false
-        let hasPublicKey = (infoDict?["SUPublicEDKey"] as? String)?.isEmpty == false
-        guard hasFeedURL && hasPublicKey else {
-            print("⚠️ TipTour: Sparkle updater skipped — SUFeedURL or SUPublicEDKey not set in Info.plist (this is fine for local debug builds)")
-            return
-        }
-
-        let updaterController = SPUStandardUpdaterController(
-            startingUpdater: false,
-            updaterDelegate: nil,
-            userDriverDelegate: nil
-        )
-        self.sparkleUpdaterController = updaterController
-
-        do {
-            try updaterController.updater.start()
-            print("🎯 TipTour: Sparkle updater started")
-        } catch {
-            print("⚠️ TipTour: Sparkle updater failed to start: \(error)")
-        }
     }
 }

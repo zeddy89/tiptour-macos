@@ -6,17 +6,18 @@ This file is the source of truth for coding agents; CLAUDE.md is a symlink.
 
 TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Control + Option opens a nonactivating popup on the cursor display and starts listening. Escape and the stop button cancel the session. Control + Shift paints focus context.
 
-- Settings → Voice offers conversational Gemini 4 Live (`gemini-4-live`) or OpenAI GPT-Realtime-2.1 (`gpt-realtime-2.1`). Gemini is the default. Use macOS Keychain for API keys. Report save and removal failures accurately. Never read keys from environment variables, siblings or a hosted service.
+- Settings → Voice offers conversational Gemini 4 Live (`gemini-4-live`) or OpenAI GPT-Realtime-2.1 (`gpt-realtime-2.1`). Basalt is the default. Use macOS Keychain for API keys. Report save and removal failures accurately. Never read keys from environment variables, siblings or a hosted service.
 - JEV and ChatGPT are voice-only control selectors. JEV uses TypeSafe `jev-latest` (existing `jevAPIKey`) or OpenRouter `typesafe/jev-1.14` (separate `openRouterAPIKey`). ChatGPT uses a signed-in native Codex CLI in an ephemeral read-only session. Never read login files or pass API keys to the CLI. Keep tool access disabled and reject unexpected tool events.
 - Control selectors require local speech, defaulting to bundled Whisper Tiny. Detect YOLO/OCR targets during speech, submit once on a pause or second shortcut, and send only the transcript and labeled control choices with positions. Validate the chosen ID, original app and fresh overlapping detection before acting. Keep one action per request. Point only when requested or Auto-click is off.
 - Direct audio opens the microphone before the socket handshake. The next shortcut ends the conversation. For Gemini and OpenAI with an on-device model selected, the next shortcut submits one local recording for transcription. Only the transcript and enabled context go to the provider for a spoken reply.
-- Setup requires the selected provider's key, Microphone, Accessibility, Screen Recording, and Screen Content. Remote Screenshots controls off-device images independently of local grounding. The CUA switch gates input. Auto-click off allows point-only guidance.
+- Basalt uses a saved HTTPS endpoint and model ID without a key. Never commit personal server details. Use local speech and one validated action per turn. Explicit launch, scroll and dictation commands use the shared workflow. Guidance requests may only point. Re-arm the microphone only after success with Keep listening enabled.
+- Setup requires provider configuration, Microphone, Accessibility, Screen Recording, and Screen Content. Remote Screenshots controls off-device images independently of local grounding. The CUA switch gates input. Auto-click off allows point-only guidance.
 - Business Hand and Neko are mutually exclusive pointer styles for guidance. Keep the desktop clear between requests.
 - No text input mode, hosted proxy, separate planner, image generation, or video capture pipeline is bundled. Do not introduce them without a request.
 
 ## Architecture
 
-- `CompanionManager` owns the shortcut, cancellable session, local recorder, popup, provider callbacks, focus highlight, permissions and detection. Guard callbacks against stopped sessions. Keep voice tools to a single workflow action per spoken turn or the Apple Notes convenience action.
+- `CompanionManager` owns the shortcut, cancellable session, local recorder, popup, provider callbacks, focus highlight, permissions and detection. Guard callbacks against stopped sessions. Keep voice tools to a single workflow action per spoken turn or the Apple Notes convenience action. Basalt uses a cancellable HTTPS request and never opens a live voice socket.
 - `LiveVoiceSession` manages ordered bounded microphone buffering, playback, opt-in image transport and tool dispatch. Direct input is 16 kHz for Gemini and 24 kHz for OpenAI. Both return 24 kHz PCM. The local recorder writes private 16 kHz mono WAVs and removes them on completion or cancellation.
 - LocalSpeechEngine serializes native transcription through Rust and transcribe.cpp. Whisper Tiny ships in the bundle. SpeechModelStore verifies optional downloads against pinned byte counts and SHA-256 before installing in Application Support. Persist only catalog IDs. Missing local models must never switch to cloud audio.
 - `TipTourEngine` is the shared facade for perception, exact targets, workflow submission, history and localhost operations. `WorkflowRunner` owns pauses, per-operation tokens, target resolution and post-action checks. Only `ActionExecutor` and `TipTourActionDriver` deliver input.
@@ -29,7 +30,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 
 | File | Purpose |
 | --- | --- |
-| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,520 lines) |
+| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,600 lines) |
 | `TipTour/Core/TipTourEngine.swift` | Grounding, execution, validation and harness facade |
 | `TipTour/Perception/LocalTargetContinuity.swift` | Validate detection geometry across refreshes (~20 lines) |
 | `TipTour/Actions/ActionExecutor.swift` | Driver gates, target pinning, selection and clipboard protections (~970 lines) |
@@ -40,6 +41,8 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `scripts/build-driver.sh` | Download verified source and build each architecture (~55 lines) |
 | `TipTour/Voice/VoiceProvider.swift` | Model IDs, JEV routes, Keychain names, rates and events (~90 lines) |
 | `TipTour/Voice/VoiceDecision.swift` | Pause detection, bounded screen choices and JEV API (~150 lines) |
+| `TipTour/Voice/BasaltDecision.swift` | HTTPS request, constrained response, literal controls and native commands (~170 lines) |
+| `scripts/test-basalt.sh` | Synthetic speech and live inference test without desktop input (~50 lines) |
 | `TipTour/Voice/CodexDecision.swift` | Codex sign-in checks and constrained structured control selection (~155 lines) |
 | `TipTour/Voice/LiveVoiceSession.swift` | Mic, playback, screenshot and tool lifecycle (~770 lines) |
 | `TipTour/Voice/LiveVoiceClient.swift` | WebSockets, shared tools and Gemini protocol (~630 lines) |
@@ -57,14 +60,14 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `TipTour/UI/TipTourSettingsView.swift` | Voice, actions, privacy, permissions and appearance (~340 lines) |
 | `TipTour/UI/BusinessHandCursorView.swift` | Pointer rendering and motion (~90 lines) |
 | `TipTour/Utilities/KeychainStore.swift` | Device-local provider credentials (~100 lines) |
-| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity tests (~280 lines) |
+| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity tests (~350 lines) |
 | `scripts/test-voice.sh` | Isolated Swift test package (~20 lines) |
 
 See `docs/source-layout.md` for other directories.
 
 ## Build and verification
 
-Use Xcode, CMake and Rust 1.97.1 via rustup. Universal builds require `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Set your signing team in Xcode. Build with `xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build`. First build fetches checksum-verified CUA 0.76.3 and locked crates including transcribe.cpp. CUA and speech weights are cached in `.build/cua` and `.build/speech`. Update the source tag, archive checksum, Cargo versions, lockfile and license notices together.
+Use Xcode, CMake and Rust 1.97.1 via rustup. Universal builds require `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Choose your signing team or Sign to Run Locally in Xcode. This fork omits Sparkle, PostHog and automatic login registration. Build with `xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build`. First build fetches checksum-verified CUA 0.76.3 and locked crates including transcribe.cpp. CUA and speech weights are cached in `.build/cua` and `.build/speech`. Update the source tag, archive checksum, Cargo versions, lockfile and license notices together.
 
 Run `scripts/test-voice.sh` and, after building once, `cargo test --locked --manifest-path RustDriver/Cargo.toml`. Run `scripts/test-local-speech.sh /path/to/Build/Products/Debug` to check bundled speech without recording. Rebuilt apps may need Screen Recording and Accessibility reapproved. Do not fix known non-blocking Swift 6 concurrency or deprecated `onChange` warnings as incidental cleanup.
 
