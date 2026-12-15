@@ -67,7 +67,8 @@ struct VoicePanelView: View {
         if let error = companionManager.voiceError { return error }
         if let transcript = companionManager.lastTranscript, !transcript.isEmpty { return transcript }
         switch companionManager.voiceState {
-        case .idle, .starting: return "Starting…"
+        case .idle: return "Stopped"
+        case .starting: return companionManager.startupCaption
         case .listening:
             if companionManager.voiceProvider == .basalt && companionManager.keepListening {
                 return "Listening · Esc to stop"
@@ -87,6 +88,13 @@ struct VoicePanelView: View {
                 .zIndex(1)
                 .allowsHitTesting(false)
             HStack(spacing: 8) {
+                if companionManager.usingLiveSpeech && companionManager.voiceState == .listening,
+                   let transcript = companionManager.lastTranscript, !transcript.isEmpty {
+                    Label("Mic on", systemImage: "mic.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .fixedSize()
+                }
                 Text(caption)
                     .font(.system(size: 13, weight: .medium, design: .rounded))
                     .lineLimit(hasError ? 3 : 1)

@@ -13,29 +13,49 @@ final class BasaltMicrophone {
     private var installed = false
     private(set) var adaptive = false
     private var consumer: Task<Void, Never>?
+    private var startupTimeout: Task<Void, Never>?
 
-    func start(adaptive: Bool = false, receive: @escaping @MainActor (StreamingRecognizer.Event) -> Void,
+    func start(preparation: SpeechPreparation, adaptive: Bool, receive: @escaping @MainActor (StreamingRecognizer.Event) -> Void,
                meter: @escaping @MainActor (CGFloat) -> Void,
+               openingInput: @escaping @MainActor () -> Void,
                ready: @escaping @MainActor () -> Void,
-               failure: @escaping @MainActor (Error) -> Void) throws {
-        guard let directory = Bundle.main.url(forResource: "ParakeetEOU", withExtension: nil) else {
-            throw VoiceFailure("Parakeet is missing. Turn off live transcription in Voice to use Whisper.")
-        }
+               failure: @escaping @MainActor (Error) -> Void) {
         self.adaptive = adaptive
         let stream = channel.stream
+        startupTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(20)) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.consumer?.cancel()
+            preparation.cancel()
+            failure(VoiceFailure("Speech model timed out. Try again or turn off live transcription in Voice settings."))
+        }
         consumer = Task { [weak self] in
             do {
-                let recognizer = StreamingRecognizer(adaptive: adaptive)
-                try await recognizer.load(directory: directory)
+                let recognizer = try await preparation.take(adaptive: adaptive)
                 try Task.checkCancellation()
                 guard let self else { return }
+                self.startupTimeout?.cancel()
+                openingInput()
+                self.startupTimeout = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    guard let self, !Task.isCancelled else { return }
+                    self.consumer?.cancel()
+                    failure(VoiceFailure("No audio received. Check the input device in System Settings → Sound."))
+                }
                 try self.openInput()
-                ready()
+                var waitingForAudio = true
                 for try await packet in stream {
                     try Task.checkCancellation()
                     var events: [StreamingRecognizer.Event] = []
                     switch packet {
                     case .pcm(let data):
+                        guard !data.isEmpty else { continue }
+                        if waitingForAudio {
+                            waitingForAudio = false
+                            self.startupTimeout?.cancel()
+                            self.startupTimeout = nil
+                            ready()
+                        }
                         let samples = data.withUnsafeBytes { bytes in
                             bytes.bindMemory(to: Int16.self).map { Float($0) / 32768 }
                         }
@@ -84,6 +104,8 @@ final class BasaltMicrophone {
     func submit() { channel.continuation.yield(.submit) }
 
     func stop() {
+        startupTimeout?.cancel()
+        startupTimeout = nil
         consumer?.cancel()
         consumer = nil
         if installed { engine.inputNode.removeTap(onBus: 0); installed = false }

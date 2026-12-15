@@ -34,10 +34,10 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var decisionStatus = ""
     @Published private(set) var checkingDecision = false
     @Published var adaptiveEndpoint = TipTourDefaults.adaptiveEndpoint {
-        didSet { TipTourDefaults.adaptiveEndpoint = adaptiveEndpoint }
+        didSet { TipTourDefaults.adaptiveEndpoint = adaptiveEndpoint; prepareLiveSpeech() }
     }
     @Published var basaltStreaming = TipTourDefaults.basaltStreaming {
-        didSet { TipTourDefaults.basaltStreaming = basaltStreaming }
+        didSet { TipTourDefaults.basaltStreaming = basaltStreaming; prepareLiveSpeech() }
     }
     @Published var basaltVision = TipTourDefaults.basaltVision {
         didSet {
@@ -105,6 +105,7 @@ final class CompanionManager: ObservableObject {
         if provider == .chatGPT && voiceProvider != provider { hasVoiceKey = false }
         voiceProvider = provider
         TipTourDefaults.voiceProvider = provider
+        prepareLiveSpeech()
         refreshProviderKeyStatus()
     }
 
@@ -1115,6 +1116,7 @@ final class CompanionManager: ObservableObject {
         refreshAllPermissions()
         print("🔑 TipTour start — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), screenContent: \(hasScreenContentPermission), onboarded: \(hasCompletedOnboarding)")
         startPermissionPolling()
+        prepareLiveSpeech()
 
         // Cap how long any AX query can hang waiting for a target app's
         // accessibility server. Default is 6 seconds, which freezes the
@@ -1155,6 +1157,7 @@ final class CompanionManager: ObservableObject {
         tunnelWarmup?.cancel()
         oneJevTunnel.stop()
         stopVoiceSession()
+        speechPreparation?.cancel()
         stopNativeDetection()
         globalPushToTalkShortcutMonitor.stop()
         globalHighlightShortcutMonitor.stop()
@@ -2421,6 +2424,20 @@ final class CompanionManager: ObservableObject {
             .joined(separator: " ")
     }
 
+    private let speechPreparation = Bundle.main.url(forResource: "ParakeetEOU", withExtension: nil)
+        .map { SpeechPreparation(directory: $0) }
+    @Published private(set) var openingMicrophone = false
+    var startupCaption: String {
+        guard usingLiveSpeech else { return "Starting…" }
+        return openingMicrophone ? "Opening microphone…" : "Loading speech model…"
+    }
+
+    private func prepareLiveSpeech() {
+        guard usingLiveSpeech else { speechPreparation?.cancel(); return }
+        guard basaltMicrophone == nil else { return }
+        speechPreparation?.prepare(adaptive: adaptiveEndpoint)
+    }
+
     private var basaltMicrophone: BasaltMicrophone?
     private let liveTurns = BasaltTurns()
     private var sceneLoop: Task<Void, Never>?
@@ -2431,22 +2448,32 @@ final class CompanionManager: ObservableObject {
     private var pauseMS = 0
 
     private func beginBasaltStream(sessionID: UUID) throws {
+        guard let speechPreparation else {
+            throw VoiceFailure("Parakeet is missing. Turn off live transcription in Voice to use Whisper.")
+        }
         let microphone = BasaltMicrophone()
         basaltMicrophone = microphone
-        try microphone.start(adaptive: adaptiveEndpoint) { [weak self] event in
+        microphone.start(preparation: speechPreparation, adaptive: adaptiveEndpoint) { [weak self] event in
             guard let self, self.voiceSessionID == sessionID else { return }
             self.handleLiveSpeech(event, sessionID: sessionID)
         } meter: { [weak self] level in
             guard let self, self.voiceSessionID == sessionID else { return }
             self.currentAudioPowerLevel = level
+        } openingInput: { [weak self] in
+            guard let self, self.voiceSessionID == sessionID else { return }
+            self.openingMicrophone = true
         } ready: { [weak self] in
             guard let self, self.voiceSessionID == sessionID else { return }
+            self.openingMicrophone = false
             self.voiceState = .listening
+            self.startSceneLoop(sessionID: sessionID)
         } failure: { [weak self] error in
             guard let self, self.voiceSessionID == sessionID else { return }
             self.showVoiceError(error)
         }
+    }
 
+    private func startSceneLoop(sessionID: UUID) {
         sceneLoop = Task { [weak self] in
             while let self, !Task.isCancelled, self.voiceSessionID == sessionID {
                 if self.voiceState != .processing {
@@ -2938,8 +2965,12 @@ final class CompanionManager: ObservableObject {
             AccessibilityTreeResolver.userTargetAppOverride = nil
             clearDetectedElementLocation()
         }
-        basaltMicrophone?.stop()
-        basaltMicrophone = nil
+        openingMicrophone = false
+        if let microphone = basaltMicrophone {
+            microphone.stop()
+            basaltMicrophone = nil
+            prepareLiveSpeech()
+        }
         liveTurns.cancel()
         sceneLoop?.cancel()
         sceneLoop = nil

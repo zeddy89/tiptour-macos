@@ -158,3 +158,26 @@ private func speechFixture(_ name: String) throws -> [Float] {
         #expect(finals.first?.hasPrefix("don't") == true)
     }
 }
+
+@MainActor
+@Test func preparedSpeechIsExclusiveAndCancellable() async throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let preparation = SpeechPreparation(directory: root.appendingPathComponent(".build/speech/ParakeetEOU"))
+    preparation.prepare(adaptive: true)
+    let cancelled = Task { try await preparation.take(adaptive: true) }
+    cancelled.cancel()
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    let first = try await preparation.take(adaptive: true)
+    _ = try await first.accept([Float](repeating: 0.1, count: 960))
+    preparation.prepare(adaptive: true)
+    preparation.prepare(adaptive: true)
+    let second = try await preparation.take(adaptive: true)
+    #expect(first !== second)
+    let events = try await second.accept([], submit: true)
+    #expect(events.isEmpty)
+    preparation.prepare(adaptive: false)
+    preparation.cancel()
+    let fresh = try await preparation.take(adaptive: true)
+    #expect(fresh !== second)
+}

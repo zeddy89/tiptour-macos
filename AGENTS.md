@@ -18,6 +18,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 ## Architecture
 
 - `CompanionManager` owns the shortcut, cancellable session, local recorder, popup, provider callbacks, focus highlight, permissions and detection. Guard callbacks against stopped sessions. Keep voice tools to a single workflow action per spoken turn or the Apple Notes convenience action. Basalt uses cancellable HTTPS requests. Optional OneJev text decisions use port 18739 over a verified, app-owned SSH forward. Never send images or provider keys to that connection. The configured chat endpoint still handles optional crops.
+- `SpeechPreparation` holds at most one unused local recognizer. Load before a Basalt session without starting audio or screen sampling. Wait for a real audio packet before showing Listening. Discard the session decoder after use.
 - `StreamingRecognizer` keeps the build 6 timing mode available. Adaptive timing can shorten only stable guidance confirmed by the final transcript. Preserve the correction window for actions and dictation, handle resumed audio as a continuation, and keep the fresh target check for exact local guidance.
 - `OneJevPrediction` can start up to two speculative text requests per live turn. Cancel on changes, never dispatch input from a partial and require the same final words, app, display, control choices and screen context before reuse. Keep the final target check.
 - `LiveVoiceSession` manages ordered bounded microphone buffering, playback, opt-in image transport and tool dispatch. Direct input is 16 kHz for Gemini and 24 kHz for OpenAI. Both return 24 kHz PCM. The local recorder writes private 16 kHz mono WAVs and removes them on completion or cancellation.
@@ -32,7 +33,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 
 | File | Purpose |
 | --- | --- |
-| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,970 lines) |
+| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~3,010 lines) |
 | `TipTour/Core/TipTourEngine.swift` | Grounding, execution, validation and harness facade |
 | `TipTour/Perception/LocalTargetContinuity.swift` | Validate detection geometry across refreshes (~20 lines) |
 | `TipTour/Actions/ActionExecutor.swift` | Driver gates, target pinning, selection and clipboard protections (~970 lines) |
@@ -46,9 +47,10 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `TipTour/Voice/VoiceProvider.swift` | Model IDs, JEV routes, Keychain names, rates and events (~90 lines) |
 | `TipTour/Voice/VoiceDecision.swift` | Pause detection, bounded screen choices and JEV API (~150 lines) |
 | `RealtimeSpeech/Package.swift` | Swift 6.2, FluidAudio 0.18.7 without optional traits (~15 lines) |
+| `RealtimeSpeech/Sources/RealtimeSpeech/SpeechPreparation.swift` | Preload local speech with exclusive handoff and cancellation (~40 lines) |
 | `RealtimeSpeech/Sources/RealtimeSpeech/StreamingRecognizer.swift` | Ordered 16 kHz speech, adaptive timing, continuation replay and timeout (~205 lines) |
-| `RealtimeSpeech/Tests/RealtimeSpeechTests/StreamingTests.swift` | Synthetic turns, cold starts, pause and correction fixtures, idle cutoff (~160 lines) |
-| `TipTour/Voice/BasaltMicrophone.swift` | Bounded AVAudioEngine input stream (~90 lines) |
+| `RealtimeSpeech/Tests/RealtimeSpeechTests/StreamingTests.swift` | Synthetic turns, cold starts, pause and correction fixtures, idle cutoff and preparation (~185 lines) |
+| `TipTour/Voice/BasaltMicrophone.swift` | AVAudioEngine input, first-buffer readiness and startup timeouts (~115 lines) |
 | `TipTour/Perception/BasaltScene.swift` | Local snapshot, focus, changes and optional bounded crop (~120 lines) |
 | `scripts/bundle-parakeet.sh`, `scripts/parakeet-eou.sha256` | Pinned Core ML assets and verification (~45 lines) |
 | `scripts/test-streaming.sh`, `scripts/test-live-basalt.sh`, `scripts/LiveSmoke.swift` | Synthetic ASR and server smoke tests (~165 lines) |

@@ -95,7 +95,7 @@ struct CompanionPanelView: View {
     private var statusText: String {
         switch companionManager.voiceState {
         case .idle: return companionManager.voiceProvider.title
-        case .starting: return "Starting"
+        case .starting: return companionManager.startupCaption
         case .listening: return "Listening"
         case .processing: return "Thinking"
         case .responding: return "Speaking"

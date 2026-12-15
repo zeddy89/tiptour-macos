@@ -22,6 +22,10 @@ Press **Control + Option** in another app. Pause after a command or press the sh
 
 **Auto-click** and **Allow desktop actions** must both be on for input. Turn off Auto-click to try pointing first. This build processes one command per turn. With **Keep listening** enabled you can give another command immediately. Basalt remembers the last result during the live session. It does not plan multi-step tasks or speak replies.
 
+### Starting voice
+
+When Live transcription is enabled, Basalt prepares a fresh local Parakeet recognizer at launch and after each session. This uses memory while idle. Preparation never opens the microphone or captures the screen. If you start immediately, the panel shows **Loading speech model…** followed by **Opening microphone…**. **Listening** means the first audio buffer arrived. **Mic on** stays visible beside a live transcript or a no-match message. Press Escape to stop. A stalled model load times out after 20 seconds of waiting for voice, and a microphone that delivers no audio reports an error after five seconds.
+
 ### Live settings
 
 **Settings → Voice** shows the last live turn’s estimated speech pause, time waiting for screen data, model request time and action time including target checks. The server timing includes the network. Exact local matches skip inference. **Fast cursor** shortens pointer travel and the delay before a click. Turn off **Live transcription** to use the original recorder with Whisper Tiny or another downloaded model. In this mode the microphone closes during inference.
