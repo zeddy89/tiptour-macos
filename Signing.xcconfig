@@ -1,0 +1,4 @@
+// A consistent Apple identity allows macOS to recognize successive local builds.
+CODE_SIGN_STYLE = Manual
+CODE_SIGN_IDENTITY = Apple Development
+#include? "Signing.local.xcconfig"

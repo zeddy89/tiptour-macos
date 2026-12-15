@@ -65,7 +65,20 @@ Local transcription works offline. Provider decisions and spoken replies require
 
 Requires macOS 14.2+, Xcode, CMake and [Rust via rustup](https://rustup.rs/) with Cargo. Tested with Rust 1.97.1. For universal builds, install both Rust targets with `rustup target add aarch64-apple-darwin x86_64-apple-darwin`.
 
-Open `tiptour-macos.xcodeproj`, select your signing team or Sign to Run Locally, then build and run. Xcode fetches and verifies the pinned [CUA Rust driver 0.76.3](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3) source on the first build. It also builds [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) and downloads the pinned [Whisper Tiny weights](https://huggingface.co/handy-computer/whisper-tiny-gguf) (46 MB) to the ignored cache in `.build/speech`. The build verifies their SHA-256 checksum before bundling them in TipTour.app. You can also build from the terminal.
+### Keep permissions across local builds
+
+Debug and Release use the same bundle ID and Apple Development signing configuration. On a new checkout, create `Signing.local.xcconfig` beside the Xcode project. Set the team that owns your Apple Development certificate. Git ignores this file.
+
+```xcconfig
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+TIPTOUR_REQUIRE_STABLE_SIGNING = YES
+```
+
+Build normally in Xcode or use the command below. The guard stops a build that would silently switch to ad hoc signing. Keep the same app identity when replacing your local copy. Switching from Sign to Run Locally may require granting permissions once more. Before installing an update you can check both signatures with `scripts/verify-signing.sh /path/to/previous.app /path/to/new.app`. See [Apple’s explanation of designated requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements).
+
+### Build commands
+
+Xcode fetches and verifies the pinned [CUA Rust driver 0.76.3](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3) source on the first build. It also builds [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) and downloads the pinned [Whisper Tiny weights](https://huggingface.co/handy-computer/whisper-tiny-gguf) (46 MB) to the ignored cache in `.build/speech`. The build verifies their SHA-256 checksum before bundling them in TipTour.app. You can also build from the terminal.
 
 ```sh
 xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build

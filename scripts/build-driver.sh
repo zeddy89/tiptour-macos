@@ -1,6 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Protect a configured developer's existing permissions against ad hoc build overrides.
+if [[ "${TIPTOUR_REQUIRE_STABLE_SIGNING:-NO}" == YES ]] &&
+   [[ -z "${EXPANDED_CODE_SIGN_IDENTITY:-}" || "$EXPANDED_CODE_SIGN_IDENTITY" == "-" ]]; then
+    echo "error: TipTour needs a signing certificate to keep macOS permissions. Check Signing.local.xcconfig and remove ad hoc signing overrides." >&2
+    exit 1
+fi
 export PATH="${TIPTOUR_RUST_BIN:-$HOME/.cargo/bin}:$PATH:/opt/homebrew/bin:/usr/local/bin"
 if ! command -v cargo >/dev/null; then
     echo "error: Install Rust 1.97.1 with rustup before building TipTour." >&2

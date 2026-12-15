@@ -38,7 +38,9 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `RustDriver/lib.rs` | CUA input, window enumeration and CDP exports (~150 lines) |
 | `RustDriver/TipTourDriver.h` | Input and speech bridge declarations (~20 lines) |
 | `RustDriver/Cargo.toml` | Locked static library dependencies (~20 lines) |
-| `scripts/build-driver.sh` | Download verified source and build each architecture (~55 lines) |
+| `Signing.xcconfig` | Apple Development signing defaults for both app configurations (~4 lines) |
+| `scripts/verify-signing.sh` | Check compatible identities across two builds (~40 lines) |
+| `scripts/build-driver.sh` | Guard local signing, download verified source and build each architecture (~60 lines) |
 | `TipTour/Voice/VoiceProvider.swift` | Model IDs, JEV routes, Keychain names, rates and events (~90 lines) |
 | `TipTour/Voice/VoiceDecision.swift` | Pause detection, bounded screen choices and JEV API (~150 lines) |
 | `TipTour/Voice/BasaltDecision.swift` | HTTPS request, constrained response, literal controls and native commands (~170 lines) |
@@ -68,7 +70,7 @@ See `docs/source-layout.md` for other directories.
 
 ## Build and verification
 
-Use Xcode, CMake and Rust 1.97.1 via rustup. Universal builds require `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Choose your signing team or Sign to Run Locally in Xcode. This fork omits Sparkle, PostHog and automatic login registration. Build with `xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build`. First build fetches checksum-verified CUA 0.76.3 and locked crates including transcribe.cpp. CUA and speech weights are cached in `.build/cua` and `.build/speech`. Update the source tag, archive checksum, Cargo versions, lockfile and license notices together.
+Use Xcode, CMake and Rust 1.97.1 via rustup. Universal builds require `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Use the checked-in Apple Development settings and the developer’s ignored `Signing.local.xcconfig` for Debug and Release. Keep the team and bundle ID stable. Do not use ad hoc signing overrides for the installed app. On a new checkout see README.md for setup. Verify updates with `scripts/verify-signing.sh previous.app candidate.app` before replacing a signed build. This fork omits Sparkle, PostHog and automatic login registration. Build with `xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build`. First build fetches checksum-verified CUA 0.76.3 and locked crates including transcribe.cpp. CUA and speech weights are cached in `.build/cua` and `.build/speech`. Update the source tag, archive checksum, Cargo versions, lockfile and license notices together.
 
 Run `scripts/test-voice.sh` and, after building once, `cargo test --locked --manifest-path RustDriver/Cargo.toml`. Run `scripts/test-local-speech.sh /path/to/Build/Products/Debug` to check bundled speech without recording. Rebuilt apps may need Screen Recording and Accessibility reapproved. Do not fix known non-blocking Swift 6 concurrency or deprecated `onChange` warnings as incidental cleanup.
 
