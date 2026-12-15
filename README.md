@@ -1,6 +1,6 @@
 # TipTour Basalt
 
-A macOS menu bar fork of [TipTour](https://github.com/milind-soni/tiptour-macos) with self-hosted voice control. The Mac transcribes speech, reads visible controls and delivers input. Basalt handles requests that need a model. This fork has a separate app identity and omits upstream telemetry, automatic updates and automatic login registration.
+A macOS menu bar fork of [TipTour](https://github.com/milind-soni/tiptour-macos) with self-hosted voice control. The Mac transcribes speech, reads visible controls and delivers input. Basalt can use a chat model or a self-hosted OneJev 4B decision service. This fork has a separate app identity and omits upstream telemetry, automatic updates and automatic login registration.
 
 ## Get started
 
@@ -26,9 +26,19 @@ Press **Control + Option** in another app. Pause after a command or press the sh
 
 **Settings → Voice** shows the last live turn’s estimated speech pause, time waiting for screen data, model request time and action time including target checks. The server timing includes the network. Exact local matches skip inference. **Fast cursor** shortens pointer travel and the delay before a click. Turn off **Live transcription** to use the original recorder with Whisper Tiny or another downloaded model. In this mode the microphone closes during inference.
 
+### Optional OneJev 4B text decisions
+
+Keep a working Basalt endpoint configured. On your inference server, run [OneJev](https://github.com/OmniJev/OneJev) with the model name `OneJev-4B`, bound to loopback port 18739. For example, with the qev CLI and a compatible llama-server installed, use `qev serve --gguf mradermacher/OneJev-4B-GGUF:Q4_K_M --tokenizer OmniJev/OneJev-4B --name OneJev-4B --host 127.0.0.1 --port 18739 --max-branch-tokens 8192`. Use a host alias that already works with noninteractive SSH and known-host verification on the Mac.
+
+The benchmark used [qev 0.1.4](https://github.com/OmniJev/OneJev/tree/3558bf0b7ef24cc8b37c6863b5bc6f3e20c0bcbe) and llama.cpp b13345. For this pinned runtime, `python scripts/onejev-single.py serve` with the same flags skips the extra prefix request when only one question is asked. This wrapper depends on qev internals. Use the standard CLI for other versions.
+
+In **Settings → Voice → Basalt**, enter that SSH alias and click **Test and use OneJev**. The app checks the model name and a synthetic Print request over a private SSH tunnel. **Use Basalt only** switches back. Hosted JEV credentials are separate.
+
+For text decisions, OneJev selects an offered control. The Mac derives the pointer action from the spoken intent. Unknown or tied choices, a winning probability below 0.55 and explicit no-match results stop the action. This cutoff is a heuristic. OneJev only receives text. Requests containing an opted-in crop always go to the Basalt chat model. A failed text decision does not silently retry with another provider.
+
 ### What leaves the Mac
 
-When Basalt needs to choose a control, it gets the transcript and up to 160 labeled controls with detection sources and positions. Live mode also includes the app and window title, focused role, selection length, cursor position, recent screen change bounds and last action result. Screen labels and window titles can include private text. Basalt does not request selected text from Accessibility. Audio and internal target IDs stay on the Mac.
+When a remote decision is needed, the selected server gets the transcript and up to 160 labeled controls with detection sources and positions. Live mode also includes the app and window title, focused role, selection length, cursor position, recent screen change bounds and last action result. Screen labels and window titles can include private text. Basalt does not request selected text from Accessibility. Audio and internal target IDs stay on the Mac.
 
 Screen analysis runs locally. A live session samples the display under the cursor, reuses detections on unchanged frames and clears session context on stop. Images are off by default. To use a vision-capable model, enable **Remote Screenshots** in Privacy and **Send a crop near the cursor for visual requests** in Voice. Move the pointer near the relevant controls and ask “Show me the blue icon.” Icon and color requests can include one JPEG cropped around the pointer, at most 704 pixels on its longer side. Other requests use text only.
 
@@ -101,6 +111,8 @@ For an end-to-end local test, run `scripts/test-local-speech.sh /path/to/Build/P
 See the [source layout](docs/source-layout.md), [local harness](docs/tiptour-agent-contract.md), [license](LICENSE), [CUA notices](TipTour/CUA-LICENSE.txt), and [speech licenses](TipTour/SPEECH-LICENSE.txt).
 
 
-Run `scripts/test-streaming.sh` to exercise partial transcripts, multiple turns and the idle cutoff with synthesized English speech. After a Release build, run `scripts/test-live-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id` to check the bundled Parakeet model, three mock Print requests and two synthetic color choices on a vision-capable server. The reported pause is measured in audio samples. Timing excludes actual screen analysis and input delivery.
+Run `scripts/test-streaming.sh` to exercise partial transcripts, multiple turns and the idle cutoff with synthesized English speech. After a Release build, run `scripts/test-live-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id` to check the bundled Parakeet model, five paced Print requests on a synthetic grid with local YOLO/OCR revalidation and two synthetic color choices on a vision-capable server. For OneJev use the SSH alias and `OneJev-4B` as the final two arguments. This skips the color tests. The pause is measured in audio samples. Elapsed time includes the model request and fresh detection, excluding real desktop capture and input delivery.
+
+For text-only measurements run `scripts/benchmark-decisions.sh qwen https://inference.example.com model-id 3`. To compare on identical transports, forward the model services over SSH to local ports and use `onejev http://127.0.0.1:18739 OneJev-4B 3` or `qwen-direct http://127.0.0.1:18740 model-id 3` with the same script. Round zero is warmup. CSV rows measure the decision client directly, including ambiguous and multi-step test cases that the app may filter earlier. No clicks are sent.
 
 For a Whisper fallback test, run `scripts/test-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id`. It synthesizes speech, transcribes it with the bundled model, and checks the server’s response against mock controls three times. It does not capture the screen or execute actions.

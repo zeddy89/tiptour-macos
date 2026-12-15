@@ -20,6 +20,12 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var jevRoute = TipTourDefaults.jevRoute
     @Published private(set) var basaltServer = TipTourDefaults.basaltServer
     @Published private(set) var basaltModel = TipTourDefaults.basaltModel
+    private let oneJevTunnel = OneJevTunnel()
+    private var tunnelWarmup: Task<Void, Never>?
+    @Published private(set) var oneJevHost = TipTourDefaults.oneJevHost
+    @Published private(set) var useOneJev = TipTourDefaults.useOneJev
+    @Published private(set) var decisionStatus = ""
+    @Published private(set) var checkingDecision = false
     @Published var basaltStreaming = TipTourDefaults.basaltStreaming {
         didSet { TipTourDefaults.basaltStreaming = basaltStreaming }
     }
@@ -90,6 +96,37 @@ final class CompanionManager: ObservableObject {
         voiceProvider = provider
         TipTourDefaults.voiceProvider = provider
         refreshProviderKeyStatus()
+    }
+
+    func configureDecisions(host: String, enabled: Bool) {
+        guard voiceState == .idle, !checkingDecision else { return }
+        tunnelWarmup?.cancel()
+        guard enabled else {
+            useOneJev = false
+            TipTourDefaults.useOneJev = false
+            oneJevTunnel.stop()
+            decisionStatus = "Using the Basalt model for all requests."
+            return
+        }
+        let alias = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        checkingDecision = true
+        decisionStatus = "Testing OneJev with sample controls…"
+        tunnelWarmup = Task {
+            defer { checkingDecision = false }
+            do {
+                let endpoint = try await oneJevTunnel.endpoint(for: alias)
+                let latency = try await OneJevDecision.check(endpoint: endpoint)
+                try Task.checkCancellation()
+                guard voiceState == .idle, voiceProvider == .basalt else { return }
+                oneJevHost = alias
+                TipTourDefaults.oneJevHost = alias
+                useOneJev = true
+                TipTourDefaults.useOneJev = true
+                decisionStatus = "OneJev 4B connected · \(latency) ms"
+            } catch {
+                if !Task.isCancelled { decisionStatus = error.localizedDescription + " Settings unchanged." }
+            }
+        }
     }
 
     func checkBasalt(server: String, model: String) {
@@ -1105,6 +1142,8 @@ final class CompanionManager: ObservableObject {
     }
 
     func stop() {
+        tunnelWarmup?.cancel()
+        oneJevTunnel.stop()
         stopVoiceSession()
         stopNativeDetection()
         globalPushToTalkShortcutMonitor.stop()
@@ -2546,6 +2585,10 @@ final class CompanionManager: ObservableObject {
         showOnboardingPrompt = false
         let sessionID = UUID()
         voiceSessionID = sessionID
+        if voiceProvider == .basalt, useOneJev {
+            tunnelWarmup?.cancel()
+            tunnelWarmup = Task { _ = try? await oneJevTunnel.endpoint(for: oneJevHost) }
+        }
         voiceState = .starting
         voiceError = nil
         lastTranscript = nil
@@ -2630,6 +2673,9 @@ final class CompanionManager: ObservableObject {
             try finishControlTurn(sessionID: sessionID)
             return
         }
+        if voiceProvider == .basalt, BasaltDecision.rejectCompoundRequest(transcript) {
+            throw VoiceFailure("Please give one command at a time.")
+        }
         var targets: [LocalPerceptionTargetCache.SnapshotTarget]
         var context: BasaltContext?
         if basaltMicrophone != nil {
@@ -2668,8 +2714,14 @@ final class CompanionManager: ObservableObject {
             let configuration = try BasaltConfiguration(server: basaltServer, model: basaltModel)
             if let literal = BasaltDecision.literalChoice(choices) {
                 decision = literal
+            } else if useOneJev && context?.jpeg == nil {
+                route = "OneJev"
+                let endpoint = try await oneJevTunnel.endpoint(for: oneJevHost)
+                try Task.checkCancellation()
+                guard voiceSessionID == sessionID, app.isActive else { throw VoiceFailure("The active app changed. Try again.") }
+                decision = try await OneJevDecision.choose(choices, endpoint: endpoint, context: context)
             } else {
-                route = context?.jpeg == nil ? "server" : "vision"
+                route = context?.jpeg == nil ? "Basalt" : "vision"
                 decision = try await BasaltDecision.choose(choices, configuration: configuration, context: context)
             }
         } else if voiceProvider == .jev {
@@ -2813,6 +2865,9 @@ final class CompanionManager: ObservableObject {
 
     private func endVoiceSession(cancelWorkflow: Bool) {
         voiceSessionID = nil
+        tunnelWarmup?.cancel()
+        tunnelWarmup = nil
+        oneJevTunnel.stop()
         if basaltMicrophone != nil {
             AccessibilityTreeResolver.userTargetAppOverride = nil
             clearDetectedElementLocation()

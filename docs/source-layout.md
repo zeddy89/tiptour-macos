@@ -4,7 +4,7 @@
 | --- | --- |
 | `TipTour/App` | Lifecycle, hotkeys, shared state, and session coordination |
 | `RealtimeSpeech` | Local FluidAudio package for streaming Parakeet recognition and endpointing |
-| `TipTour/Voice` | OpenAI Realtime and Gemini Live WebSockets, PCM conversion, playback, local transcription, verified model downloads, Basalt, JEV and Codex control selection |
+| `TipTour/Voice` | OpenAI Realtime and Gemini Live WebSockets, PCM conversion, playback, local transcription, verified model downloads, Basalt, OneJev over SSH, hosted JEV and Codex control selection |
 | `TipTour/Core` | Shared engine, action requests, highlight source resolution, harness contract |
 | `TipTour/Actions` | Desktop input facade and CUA driver |
 | `TipTour/Workflow` | Action schema, local grounding, execution, pause and validation rules |

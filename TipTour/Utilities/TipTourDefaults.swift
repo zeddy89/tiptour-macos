@@ -55,6 +55,16 @@ enum TipTourDefaults {
         set { UserDefaults.standard.set(newValue, forKey: "basaltModel") }
     }
 
+    static var oneJevHost: String {
+        get { UserDefaults.standard.string(forKey: "oneJevHost") ?? "" }
+        set { UserDefaults.standard.set(newValue, forKey: "oneJevHost") }
+    }
+
+    static var useOneJev: Bool {
+        get { UserDefaults.standard.bool(forKey: "useOneJev") }
+        set { UserDefaults.standard.set(newValue, forKey: "useOneJev") }
+    }
+
     static var basaltStreaming: Bool {
         get { UserDefaults.standard.object(forKey: "basaltStreaming") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "basaltStreaming") }

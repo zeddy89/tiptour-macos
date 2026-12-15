@@ -75,6 +75,7 @@ private struct BasaltSetupView: View {
     let detailed: Bool
     @State private var server = TipTourDefaults.basaltServer
     @State private var model = TipTourDefaults.basaltModel
+    @State private var decisionHost = TipTourDefaults.oneJevHost
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -94,6 +95,29 @@ private struct BasaltSetupView: View {
             Toggle("Keep listening after each action", isOn: $companionManager.keepListening)
                 .toggleStyle(.switch).controlSize(.small).pointerCursor()
             if detailed {
+                Divider()
+                Text(companionManager.useOneJev ? "Text decisions · OneJev 4B" : "Text decisions · Basalt")
+                    .fontWeight(.semibold)
+                TextField("SSH host alias", text: $decisionHost)
+                    .accessibilityLabel("OneJev SSH host alias")
+                HStack {
+                    Button("Test and use OneJev") {
+                        companionManager.configureDecisions(host: decisionHost, enabled: true)
+                    }
+                    .disabled(companionManager.checkingDecision || decisionHost.isEmpty)
+                    .pointerCursor()
+                    if companionManager.useOneJev {
+                        Button("Use Basalt only") {
+                            companionManager.configureDecisions(host: decisionHost, enabled: false)
+                        }.disabled(companionManager.checkingDecision).pointerCursor()
+                    }
+                }
+                Text("OneJev uses SSH to reach port 18739. Optional image requests always go to the Basalt model.")
+                    .foregroundStyle(DS.Colors.textSecondary)
+                if !companionManager.decisionStatus.isEmpty {
+                    Text(companionManager.decisionStatus).textSelection(.enabled)
+                }
+                Divider()
                 Toggle("Live transcription · Parakeet (English)", isOn: $companionManager.basaltStreaming)
                     .toggleStyle(.switch).controlSize(.small).pointerCursor()
                 Toggle("Fast cursor", isOn: $companionManager.basaltFastCursor)

@@ -17,7 +17,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 
 ## Architecture
 
-- `CompanionManager` owns the shortcut, cancellable session, local recorder, popup, provider callbacks, focus highlight, permissions and detection. Guard callbacks against stopped sessions. Keep voice tools to a single workflow action per spoken turn or the Apple Notes convenience action. Basalt uses a cancellable HTTPS request and never opens a live voice socket.
+- `CompanionManager` owns the shortcut, cancellable session, local recorder, popup, provider callbacks, focus highlight, permissions and detection. Guard callbacks against stopped sessions. Keep voice tools to a single workflow action per spoken turn or the Apple Notes convenience action. Basalt uses cancellable HTTPS requests. Optional OneJev text decisions use port 18739 over a verified, app-owned SSH forward. Never send images or provider keys to that connection. The configured chat endpoint still handles optional crops.
 - `LiveVoiceSession` manages ordered bounded microphone buffering, playback, opt-in image transport and tool dispatch. Direct input is 16 kHz for Gemini and 24 kHz for OpenAI. Both return 24 kHz PCM. The local recorder writes private 16 kHz mono WAVs and removes them on completion or cancellation.
 - LocalSpeechEngine serializes native transcription through Rust and transcribe.cpp. Whisper Tiny ships in the bundle. SpeechModelStore verifies optional downloads against pinned byte counts and SHA-256 before installing in Application Support. Persist only catalog IDs. Missing local models must never switch to cloud audio.
 - `TipTourEngine` is the shared facade for perception, exact targets, workflow submission, history and localhost operations. `WorkflowRunner` owns pauses, per-operation tokens, target resolution and post-action checks. Only `ActionExecutor` and `TipTourActionDriver` deliver input.
@@ -30,7 +30,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 
 | File | Purpose |
 | --- | --- |
-| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,850 lines) |
+| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,910 lines) |
 | `TipTour/Core/TipTourEngine.swift` | Grounding, execution, validation and harness facade |
 | `TipTour/Perception/LocalTargetContinuity.swift` | Validate detection geometry across refreshes (~20 lines) |
 | `TipTour/Actions/ActionExecutor.swift` | Driver gates, target pinning, selection and clipboard protections (~970 lines) |
@@ -49,7 +49,11 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `TipTour/Voice/BasaltMicrophone.swift` | Bounded AVAudioEngine input stream (~90 lines) |
 | `TipTour/Perception/BasaltScene.swift` | Local snapshot, focus, changes and optional bounded crop (~120 lines) |
 | `scripts/bundle-parakeet.sh`, `scripts/parakeet-eou.sha256` | Pinned Core ML assets and verification (~45 lines) |
-| `scripts/test-streaming.sh`, `scripts/test-live-basalt.sh`, `scripts/LiveSmoke.swift` | Synthetic ASR and server smoke tests (~110 lines) |
+| `scripts/test-streaming.sh`, `scripts/test-live-basalt.sh`, `scripts/LiveSmoke.swift` | Synthetic ASR and server smoke tests (~165 lines) |
+| `TipTour/Voice/OneJevDecision.swift` | Typed self-hosted text decisions and response validation (~85 lines) |
+| `TipTour/Voice/OneJevTunnel.swift` | App-owned loopback SSH connection and model probe (~60 lines) |
+| `scripts/onejev-single.py` | Optional single-question prefix optimization for pinned qev (~15 lines) |
+| `scripts/DecisionBench.swift`, `scripts/benchmark-decisions.sh` | Fixed request and accuracy comparisons (~85 lines) |
 | `TipTour/Voice/BasaltDecision.swift` | HTTPS request, constrained response, literal controls and native commands (~220 lines) |
 | `scripts/test-basalt.sh` | Synthetic speech and live inference test without desktop input (~50 lines) |
 | `TipTour/Voice/CodexDecision.swift` | Codex sign-in checks and constrained structured control selection (~155 lines) |
@@ -70,7 +74,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `TipTour/UI/BusinessHandCursorView.swift` | Pointer rendering and motion (~90 lines) |
 | `TipTour/Utilities/ScreenRecordingRestart.swift` | Permission-only subprocess, grant transitions and relaunch (~100 lines) |
 | `TipTour/Utilities/KeychainStore.swift` | Device-local provider credentials (~100 lines) |
-| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity and permission transition tests (~480 lines) |
+| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity and permission transition tests (~535 lines) |
 | `scripts/test-voice.sh` | Isolated Swift test package (~20 lines) |
 
 See `docs/source-layout.md` for other directories.

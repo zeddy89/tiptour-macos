@@ -66,7 +66,12 @@ nonisolated enum BasaltDecision {
         ["stop", "cancel", "stop listening", "stop tiptour", "never mind", "nevermind"].contains(words(transcript))
     }
 
-    private static func requestedAction(_ transcript: String) -> VoiceDecision.Action? {
+    static func rejectCompoundRequest(_ transcript: String) -> Bool {
+        words(transcript).range(of: #"\b(then|after that|followed by|and (click|press|open|save|type|scroll|select|close|delete|launch))\b"#,
+                                options: .regularExpression) != nil
+    }
+
+    static func requestedAction(_ transcript: String) -> VoiceDecision.Action? {
         let phrase = words(transcript)
         if phrase.range(of: #"\b(where|show|point|locate|highlight|find|which|how|guide|don't|don’t|do not|without clicking)\b"#,
                         options: .regularExpression) != nil || transcript.hasSuffix("?") { return .point }

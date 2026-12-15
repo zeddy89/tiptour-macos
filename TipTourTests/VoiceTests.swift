@@ -478,3 +478,59 @@ struct BasaltTurnTests {
         #expect(turns.current == nil)
     }
 }
+
+struct OneJevTests {
+    let endpoint = URL(string: "http://127.0.0.1:12345/v1/systemone")!
+    func choices(_ phrase: String) throws -> VoiceChoices {
+        try VoiceChoices(transcript: phrase, candidates: [
+            .init(id: "local-secret", label: "Print", source: "OCR", box: [0,10,20,40]),
+            .init(id: "other", label: "Save", source: "OCR", box: [0,60,20,90])
+        ])
+    }
+
+    @Test func tunnelAndPrivacy() throws {
+        #expect(OneJevTunnel.validHost("decision-box.local"))
+        #expect(OneJevTunnel.validHost("192.0.2.50"))
+        for host in ["", "-oProxyCommand", "one two", "user@host", "ssh://host", "host\n"] {
+            #expect(!OneJevTunnel.validHost(host))
+        }
+        let options = try choices("Point to the print button")
+        let request = try OneJevDecision.request(options, endpoint: endpoint, context: .init(summary: "Example"))
+        let text = String(decoding: try #require(request.httpBody), as: UTF8.self)
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(text.contains("Example") && text.contains("Print"))
+        #expect(!text.contains("local-secret"))
+        #expect(throws: VoiceFailure.self) {
+            try OneJevDecision.request(options, endpoint: endpoint, context: .init(summary: "", jpeg: Data([1])))
+        }
+        #expect(throws: VoiceFailure.self) {
+            try OneJevDecision.request(options, endpoint: URL(string: "http://example.org:80/v1/systemone")!, context: nil)
+        }
+    }
+
+    @Test func modelMustChooseOneUnambiguousKnownTarget() throws {
+        func response(_ winner: String, _ scores: [String: Double]) throws -> Data {
+            try JSONSerialization.data(withJSONObject: [
+                "model": OneJevDecision.model, "answers": ["target": ["type": "choice", "choice": winner, "probabilities": scores]]
+            ])
+        }
+        let clear = ["item1": 0.9, "item2": 0.08, "none": 0.02]
+        let reply = try response("item1", clear)
+        for (request, action) in [("Show me how to print", VoiceDecision.Action.point),
+                                  ("Right click the print button", .rightClick), ("Print the page", .click)] {
+            let decision = try OneJevDecision.parse(reply, choices: choices(request))
+            #expect(decision.target == "item1" && decision.action == action)
+        }
+        let options = try choices("Print this")
+        for bad in [try response("item1", ["item1":0.5,"item2":0.5,"none":0]),
+                    try response("item1", ["item1":0.4,"item2":0.3,"none":0.3]),
+                    try response("item2", clear), try response("item3", clear),
+                    try response("none", ["none":1,"item1":0,"item2":0]),
+                    try response("item1", ["item1":1]),
+                    try response("item1", ["item1":1,"item2":1,"none":0])] {
+            #expect(throws: VoiceFailure.self) { try OneJevDecision.parse(bad, choices: options) }
+        }
+        #expect(BasaltDecision.rejectCompoundRequest("Click Print and then Save"))
+        #expect(!BasaltDecision.rejectCompoundRequest("Show me how to print"))
+    }
+}
