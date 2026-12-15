@@ -24,6 +24,13 @@ final class CompanionManager: ObservableObject {
     private var tunnelWarmup: Task<Void, Never>?
     @Published private(set) var oneJevHost = TipTourDefaults.oneJevHost
     @Published private(set) var useOneJev = TipTourDefaults.useOneJev
+    private let prediction = OneJevPrediction()
+    @Published var predictiveInference = TipTourDefaults.predictiveInference {
+        didSet {
+            TipTourDefaults.predictiveInference = predictiveInference
+            if !predictiveInference { prediction.reset() }
+        }
+    }
     @Published private(set) var decisionStatus = ""
     @Published private(set) var checkingDecision = false
     @Published var basaltStreaming = TipTourDefaults.basaltStreaming {
@@ -2484,12 +2491,37 @@ final class CompanionManager: ObservableObject {
                             focus: focus, targets: targets, image: canSendBasaltCrop ? image : nil)
     }
 
+    private func predictControl(_ text: String, sessionID: UUID) {
+        prediction.revise(text)
+        let cursor = NSEvent.mouseLocation
+        guard predictiveInference, usingLiveSpeech, useOneJev, voiceState == .listening,
+              let turn = liveTurns.current, let app = decisionApp, app.isActive,
+              let scene, scene.matches(app.processIdentifier, cursor: cursor, at: Date()),
+              OneJevPrediction.eligible(text),
+              let choices = try? VoiceChoices(transcript: text, candidates: OneJevDecision.distinctControls(scene.targets.map({
+                  VoiceChoices.Candidate(id: $0.id, label: $0.label, source: $0.source, box: $0.normalizedBox2D)
+              }))) else { return }
+        let context = scene.context(app: app.localizedName ?? "app", cursor: cursor, previous: previousAction, includeCrop: false)
+        prediction.offer(.init(turn: turn, pid: app.processIdentifier, display: scene.frame,
+                               choices: choices, context: context)) { [weak self] input in
+            guard let self else { throw CancellationError() }
+            let endpoint = try await self.oneJevTunnel.endpoint(for: self.oneJevHost)
+            try Task.checkCancellation()
+            guard self.voiceSessionID == sessionID, self.liveTurns.current == input.turn,
+                  app.isActive, self.predictiveInference, self.useOneJev,
+                  self.scene?.matches(input.pid, cursor: NSEvent.mouseLocation, at: Date()) == true
+            else { throw CancellationError() }
+            return try await OneJevDecision.evaluate(input.choices, endpoint: endpoint, context: input.context)
+        }
+    }
+
     private func handleLiveSpeech(_ event: StreamingRecognizer.Event, sessionID: UUID) {
         switch event {
         case .idle:
             stopVoiceSession()
         case .began:
             // Cancel before awaiting a full transcript. A late HTTP result cannot arm a new click.
+            prediction.reset()
             liveTurns.begin()
             if WorkflowRunner.shared.activePlan?.traceID?.hasPrefix("basalt_") == true {
                 WorkflowRunner.shared.stop()
@@ -2503,15 +2535,26 @@ final class CompanionManager: ObservableObject {
             AccessibilityTreeResolver.userTargetAppOverride = decisionApp
         case .partial(let text):
             lastTranscript = text.isEmpty ? nil : text
-            if text.isEmpty { liveTurns.cancel() }
+            if text.isEmpty {
+                prediction.reset()
+                liveTurns.cancel()
+            } else {
+                predictControl(text, sessionID: sessionID)
+            }
         case .final(let text, let silence):
             if BasaltDecision.shouldStop(text) { stopVoiceSession(); return }
             guard liveTurns.current != nil else { return }
+            prediction.revise(text)
             pauseMS = silence
             voiceState = .processing
             lastTranscript = text
             liveTurns.submit { [weak self] turn in
                 guard let self else { return }
+                defer {
+                    if voiceSessionID == sessionID && (liveTurns.current == turn || liveTurns.current == nil) {
+                        prediction.reset()
+                    }
+                }
                 do {
                     try Task.checkCancellation()
                     try await selectSpokenControl(transcript: text, sessionID: sessionID)
@@ -2673,6 +2716,9 @@ final class CompanionManager: ObservableObject {
             try finishControlTurn(sessionID: sessionID)
             return
         }
+        if voiceProvider == .basalt, useOneJev, OneJevPrediction.hasCorrection(transcript) {
+            throw VoiceFailure("Heard a correction. Please repeat the intended action.")
+        }
         if voiceProvider == .basalt, BasaltDecision.rejectCompoundRequest(transcript) {
             throw VoiceFailure("Please give one command at a time.")
         }
@@ -2704,9 +2750,12 @@ final class CompanionManager: ObservableObject {
         }
         try Task.checkCancellation()
         guard voiceSessionID == sessionID, app.isActive else { throw VoiceFailure("The active app changed. Try again.") }
-        let choices = try VoiceChoices(transcript: transcript, candidates: targets.map {
+        let candidates = targets.map {
             VoiceChoices.Candidate(id: $0.id, label: $0.label, source: $0.source, box: $0.normalizedBox2D)
-        })
+        }
+        let oneJevText = voiceProvider == .basalt && useOneJev && context?.jpeg == nil
+        let choices = try VoiceChoices(transcript: transcript, candidates: oneJevText
+            ? OneJevDecision.distinctControls(candidates) : candidates)
         let screenMS = Int(start.duration(to: .now) / .milliseconds(1))
         let decision: VoiceDecision
         var route = "local"
@@ -2719,7 +2768,15 @@ final class CompanionManager: ObservableObject {
                 let endpoint = try await oneJevTunnel.endpoint(for: oneJevHost)
                 try Task.checkCancellation()
                 guard voiceSessionID == sessionID, app.isActive else { throw VoiceFailure("The active app changed. Try again.") }
-                decision = try await OneJevDecision.choose(choices, endpoint: endpoint, context: context)
+                if predictiveInference, let turn = liveTurns.current, let scene, let context,
+                   let predicted = try await prediction.consume(.init(turn: turn, pid: app.processIdentifier,
+                       display: scene.frame, choices: choices, context: context)) {
+                    decision = predicted
+                    route = prediction.hit == .ready ? "predicted" : "prediction wait"
+                } else {
+                    try Task.checkCancellation()
+                    decision = try await OneJevDecision.choose(choices, endpoint: endpoint, context: context)
+                }
             } else {
                 route = context?.jpeg == nil ? "Basalt" : "vision"
                 decision = try await BasaltDecision.choose(choices, configuration: configuration, context: context)
@@ -2865,6 +2922,7 @@ final class CompanionManager: ObservableObject {
 
     private func endVoiceSession(cancelWorkflow: Bool) {
         voiceSessionID = nil
+        prediction.reset()
         tunnelWarmup?.cancel()
         tunnelWarmup = nil
         oneJevTunnel.stop()

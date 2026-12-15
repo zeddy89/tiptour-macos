@@ -22,6 +22,24 @@ nonisolated enum OneJevDecision {
         let answers: [String: Answer]
     }
 
+    // A text box inside the matching detected button is one control. Preserve distinct
+    // same-name controls and any button containing more than one text candidate.
+    static func distinctControls(_ candidates: [VoiceChoices.Candidate]) -> [VoiceChoices.Candidate] {
+        let text = candidates.filter { $0.source == "ocr" && $0.box.count == 4 }
+        return candidates.filter { button in
+            guard button.source == "yolo", button.box.count == 4 else { return true }
+            let b = button.box
+            var contained: VoiceChoices.Candidate?
+            for label in text {
+                let t = label.box
+                guard b[0] <= t[0], b[1] <= t[1], b[2] >= t[2], b[3] >= t[3] else { continue }
+                if contained != nil { return true }
+                contained = label
+            }
+            return contained?.label != button.label
+        }
+    }
+
     static func request(_ choices: VoiceChoices, endpoint: URL, context: BasaltContext?) throws -> URLRequest {
         guard endpoint.scheme == "http", endpoint.host == "127.0.0.1", endpoint.port != nil,
               endpoint.user == nil, endpoint.password == nil, endpoint.path == "/v1/systemone",
@@ -42,7 +60,16 @@ nonisolated enum OneJevDecision {
         return request
     }
 
+    static func requireMatch(_ result: VoiceDecision?) throws -> VoiceDecision {
+        guard let result else { throw VoiceFailure("No clear match. Name a visible control.") }
+        return result
+    }
+
     static func parse(_ data: Data, choices: VoiceChoices) throws -> VoiceDecision {
+        try requireMatch(selection(data, choices: choices))
+    }
+
+    private static func selection(_ data: Data, choices: VoiceChoices) throws -> VoiceDecision? {
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data), reply.model == model,
               let answer = reply.answers["target"], answer.type == "choice",
               Set(answer.probabilities.keys) == Set(choices.options.keys),
@@ -51,9 +78,7 @@ nonisolated enum OneJevDecision {
               let score = answer.probabilities[answer.choice], score == answer.probabilities.values.max()
         else { throw VoiceFailure("OneJev returned an invalid choice.") }
         guard choices.targetIDs[answer.choice] != nil, score >= 0.55,
-              answer.probabilities.values.filter({ $0 == score }).count == 1 else {
-            throw VoiceFailure("No clear match. Name a visible control.")
-        }
+              answer.probabilities.values.filter({ $0 == score }).count == 1 else { return nil }
         let action = BasaltDecision.requestedAction(choices.transcript) ?? .click
         return VoiceDecision(target: answer.choice, action: action)
     }
@@ -72,12 +97,22 @@ nonisolated enum OneJevDecision {
     }
 
     static func choose(_ choices: VoiceChoices, endpoint: URL, context: BasaltContext?) async throws -> VoiceDecision {
+        do {
+            return try await requireMatch(evaluate(choices, endpoint: endpoint, context: context))
+        } catch URLError.networkConnectionLost {
+            // A reused socket can close between turns. Only retry the read-only final selection.
+            try Task.checkCancellation()
+            return try await requireMatch(evaluate(choices, endpoint: endpoint, context: context))
+        }
+    }
+
+    static func evaluate(_ choices: VoiceChoices, endpoint: URL, context: BasaltContext?) async throws -> VoiceDecision? {
         try Task.checkCancellation()
         let (data, response) = try await session.data(for: request(choices, endpoint: endpoint, context: context))
         try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw VoiceFailure("OneJev failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)).")
         }
-        return try parse(data, choices: choices)
+        return try selection(data, choices: choices)
     }
 }

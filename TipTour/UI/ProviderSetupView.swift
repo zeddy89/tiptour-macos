@@ -123,6 +123,12 @@ private struct BasaltSetupView: View {
                 Toggle("Fast cursor", isOn: $companionManager.basaltFastCursor)
                     .toggleStyle(.switch).controlSize(.small).pointerCursor()
                 if companionManager.usingLiveSpeech {
+                    if companionManager.useOneJev {
+                        Toggle("Predict while speaking", isOn: $companionManager.predictiveInference)
+                            .toggleStyle(.switch).controlSize(.small).pointerCursor()
+                        Text("OneJev can receive partial commands and screen labels before you finish speaking. Actions wait for your final words and a fresh target check.")
+                            .foregroundStyle(DS.Colors.textSecondary)
+                    }
                     Toggle("Send a crop near the cursor for visual requests", isOn: $companionManager.basaltVision)
                         .toggleStyle(.switch).controlSize(.small).pointerCursor()
                         .disabled(!companionManager.isScreenshotStreamingEnabled)

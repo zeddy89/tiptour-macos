@@ -3,7 +3,10 @@ import AVFoundation
 import RealtimeSpeech
 
 /// Use synthetic speech and pixels only. No microphone, display or desktop input.
-@main struct LiveSmoke {
+#if !PREDICTION_BENCH
+@main
+#endif
+struct LiveSmoke {
     @MainActor static func main() async {
         do { try await run() } catch { print(error.localizedDescription); exit(1) }
     }

@@ -13,7 +13,7 @@ let package = Package(
     swiftLanguageModes: [.v5]
 )
 SWIFT
-cp TipTour/Voice/{VoiceProvider,VoiceDecision,OneJevTunnel,OneJevDecision,BasaltDecision,CodexDecision,OpenAIRealtime,LocalSpeechModel,SpeechModelStore,LiveVoiceClient,GeminiLiveAudioPlayer,PCM16AudioConverter}.swift \
+cp TipTour/Voice/{VoiceProvider,VoiceDecision,OneJevTunnel,OneJevPrediction,OneJevDecision,BasaltDecision,CodexDecision,OpenAIRealtime,LocalSpeechModel,SpeechModelStore,LiveVoiceClient,GeminiLiveAudioPlayer,PCM16AudioConverter}.swift \
    TipTour/Perception/{BasaltScene,LocalTargetContinuity,LocalPerceptionTargetCache}.swift TipTour/Utilities/{PushToTalkShortcut,TipTourDefaults,ScreenRecordingRestart}.swift "$test_dir/Sources/VoiceCore/"
 sed 's/@testable import TipTour/@testable import VoiceCore/' \
     TipTourTests/VoiceTests.swift > "$test_dir/Tests/VoiceCoreTests/VoiceTests.swift"

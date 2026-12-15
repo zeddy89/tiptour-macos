@@ -34,7 +34,13 @@ The benchmark used [qev 0.1.4](https://github.com/OmniJev/OneJev/tree/3558bf0b7e
 
 In **Settings → Voice → Basalt**, enter that SSH alias and click **Test and use OneJev**. The app checks the model name and a synthetic Print request over a private SSH tunnel. **Use Basalt only** switches back. Hosted JEV credentials are separate.
 
-For text decisions, OneJev selects an offered control. The Mac derives the pointer action from the spoken intent. Unknown or tied choices, a winning probability below 0.55 and explicit no-match results stop the action. This cutoff is a heuristic. OneJev only receives text. Requests containing an opted-in crop always go to the Basalt chat model. A failed text decision does not silently retry with another provider.
+For text decisions, OneJev selects an offered control. The Mac derives the pointer action from the spoken intent. Unknown or tied choices, a winning probability below 0.55 and explicit no-match results stop the action. This cutoff is a heuristic. OneJev only receives text. Requests containing an opted-in crop always go to the Basalt chat model. A failed text decision does not silently retry with another provider. OneJev merges duplicate button and OCR labels. When the control request contains a correction such as “print, actually undo”, repeat just the intended command.
+
+#### Predict while speaking
+
+With OneJev and live Parakeet enabled, turn on **Settings → Voice → Predict while speaking** to start the decision during speech. This is off by default. OneJev may receive up to two partial transcripts with control labels, positions and text context (including window title and focus) even if you later cancel or change your mind. Audio stays on the Mac. Predictions never include images.
+
+Only the final transcript can trigger input. The turn, app, display, words, choices and context must still match, and the Mac verifies the target again. A matching refusal stays a refusal. An obsolete or failed prediction falls back to the usual final decision. Timing shows **predicted** for a completed answer or **prediction wait** for an in-flight one.
 
 ### What leaves the Mac
 
@@ -112,6 +118,8 @@ See the [source layout](docs/source-layout.md), [local harness](docs/tiptour-age
 
 
 Run `scripts/test-streaming.sh` to exercise partial transcripts, multiple turns and the idle cutoff with synthesized English speech. After a Release build, run `scripts/test-live-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id` to check the bundled Parakeet model, five paced Print requests on a synthetic grid with local YOLO/OCR revalidation and two synthetic color choices on a vision-capable server. For OneJev use the SSH alias and `OneJev-4B` as the final two arguments. This skips the color tests. The pause is measured in audio samples. Elapsed time includes the model request and fresh detection, excluding real desktop capture and input delivery.
+
+Run `scripts/benchmark-prediction.sh /path/to/Build/Products/Release ssh-alias /path/to/new-results.csv 2` for paired speech trials. The script synthesizes 14 requests once. Each round decodes 20 ms chunks with Parakeet and replays each timed transcript sequence across three modes in rotating order. The modes reproduce the previous build 5 decision path, the new duplicate filtering and correction handling with prediction off, and that same path with prediction on. The harness uses a static grid and the OneJev decision client. It excludes live screen sampling, local command shortcuts, pointer movement and input delivery. Compare `total_ms` on pairs where both modes verified the intended target. Refusals skip verification. The `lead_ms` column measures how far ahead of the final transcript a reused request began.
 
 For text-only measurements run `scripts/benchmark-decisions.sh qwen https://inference.example.com model-id 3`. To compare on identical transports, forward the model services over SSH to local ports and use `onejev http://127.0.0.1:18739 OneJev-4B 3` or `qwen-direct http://127.0.0.1:18740 model-id 3` with the same script. Round zero is warmup. CSV rows measure the decision client directly, including ambiguous and multi-step test cases that the app may filter earlier. No clicks are sent.
 

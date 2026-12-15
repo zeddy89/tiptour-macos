@@ -534,3 +534,118 @@ struct OneJevTests {
         #expect(!BasaltDecision.rejectCompoundRequest("Show me how to print"))
     }
 }
+
+@MainActor
+struct PredictionTests {
+    private let turn = UUID()
+    private let result = VoiceDecision(target: "item1", action: .point)
+
+    private func input(_ text: String = "Where is print", turn: UUID? = nil, pid: Int32 = 99,
+                       context: String = "Preview", target: String = "print",
+                       x: Int = 10, origin: CGFloat = 0, image: Data? = nil) throws -> OneJevPrediction.Input {
+        let choices = try VoiceChoices(transcript: text, candidates: [
+            .init(id: target, label: "Print", source: "ocr", box: [20,x,50,80])
+        ])
+        return .init(turn: turn ?? self.turn, pid: pid, display: CGRect(x: origin, y: 0, width: 1000, height: 800),
+                     choices: choices, context: .init(summary: context, jpeg: image))
+    }
+
+    @Test func requiresExactFinalInput() throws {
+        let original = try input()
+        #expect(original.matches(try input()))
+        for changed in [try input("Where is print?"), try input("Where is save"), try input(turn: UUID()),
+                        try input(pid: 42), try input(context: "different window"), try input(target: "new-control"),
+                        try input(x: 15), try input(origin: 1000), try input(image: Data([1]))] {
+            #expect(!original.matches(changed))
+        }
+    }
+
+    @Test func locallyHandledPhrasesNeverStartRequests() async throws {
+        let prediction = OneJevPrediction()
+        for text in ["Type a private note", "Open Activity Monitor", "stop listening", "click print", "where is",
+                     "Where is the blue icon", "Show me print then save", "Click print actually undo",
+                     "click print no save", "Switch to Activity Monitor", "show me where to"] {
+            #expect(!OneJevPrediction.eligible(text))
+        }
+        prediction.offer(try input("Point to Print")) { _ in Issue.record("Literal command was sent"); return nil }
+        prediction.offer(try input(image: Data([1]))) { _ in Issue.record("Image was sent"); return nil }
+        try await Task.sleep(for: .milliseconds(130))
+        #expect(prediction.sent == 0)
+    }
+
+    @Test func reusesOnlyOnceAndDoesNotWaitForDebounce() async throws {
+        let prediction = OneJevPrediction()
+        let match = try input()
+        prediction.offer(match) { _ in result }
+        let early = try await prediction.consume(match)
+        #expect(early == nil)
+        #expect(prediction.sent == 0)
+        prediction.offer(match) { _ in result }
+        prediction.offer(match) { _ in Issue.record("Duplicate launched"); return nil }
+        try await Task.sleep(for: .milliseconds(150))
+        let answer = try await prediction.consume(match)
+        #expect(answer == result)
+        #expect(prediction.sent == 1)
+        #expect(prediction.hit == .ready)
+        let duplicate = try await prediction.consume(match)
+        #expect(duplicate == nil)
+    }
+
+    @Test func joinedAndFailedRequests() async throws {
+        let prediction = OneJevPrediction()
+        let match = try input()
+        var resume: CheckedContinuation<VoiceDecision?, Never>?
+        prediction.offer(match) { _ in await withCheckedContinuation { resume = $0 } }
+        while resume == nil { await Task.yield() }
+        let continuation = resume
+        Task { continuation?.resume(returning: result) }
+        let joined = try await prediction.consume(match)
+        #expect(prediction.hit == .joined)
+        #expect(joined == result)
+        prediction.reset()
+        prediction.offer(match) { _ in throw URLError(.timedOut) }
+        try await Task.sleep(for: .milliseconds(140))
+        let failed = try await prediction.consume(match)
+        #expect(failed == nil)
+        #expect(prediction.hit == nil)
+    }
+
+    @Test func staleAnswersAndRetriesAreBounded() async throws {
+        let prediction = OneJevPrediction()
+        let match = try input()
+        var resume: CheckedContinuation<VoiceDecision?, Never>?
+        prediction.offer(match) { _ in await withCheckedContinuation { resume = $0 } }
+        while resume == nil { await Task.yield() }
+        prediction.revise("Where is print actually save")
+        resume?.resume(returning: result)
+        let stale = try await prediction.consume(match)
+        #expect(stale == nil)
+        prediction.offer(match) { _ in result }
+        try await Task.sleep(for: .milliseconds(140))
+        let afterMove = try await prediction.consume(input(x: 11))
+        #expect(afterMove == nil)
+        prediction.offer(match) { _ in Issue.record("Exceeded the turn budget"); return result }
+        try await Task.sleep(for: .milliseconds(140))
+        #expect(prediction.sent == 2)
+        prediction.reset()
+        #expect(prediction.sent == 0)
+    }
+
+    @Test func explicitAbstentionDoesNotRetry() async throws {
+        let prediction = OneJevPrediction()
+        let match = try input()
+        prediction.offer(match) { _ in nil }
+        try await Task.sleep(for: .milliseconds(140))
+        await #expect(throws: VoiceFailure.self) { try await prediction.consume(match) }
+        #expect(prediction.hit == .ready)
+    }
+
+    @Test func differentButtonsStayDistinct() {
+        let label = VoiceChoices.Candidate(id: "a", label: "Save", source: "ocr", box: [10,10,30,30])
+        let button = VoiceChoices.Candidate(id: "b", label: "Save", source: "yolo", box: [0,0,40,40])
+        let other = VoiceChoices.Candidate(id: "c", label: "Save", source: "yolo", box: [50,0,80,50])
+        let extra = VoiceChoices.Candidate(id: "d", label: "Other", source: "ocr", box: [31,1,38,39])
+        #expect(OneJevDecision.distinctControls([label,button,other]).map(\.id) == ["a","c"])
+        #expect(OneJevDecision.distinctControls([label,button,other,extra]).count == 4)
+    }
+}

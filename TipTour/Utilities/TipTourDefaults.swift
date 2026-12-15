@@ -60,6 +60,11 @@ enum TipTourDefaults {
         set { UserDefaults.standard.set(newValue, forKey: "oneJevHost") }
     }
 
+    static var predictiveInference: Bool {
+        get { UserDefaults.standard.bool(forKey: "predictiveInference") }
+        set { UserDefaults.standard.set(newValue, forKey: "predictiveInference") }
+    }
+
     static var useOneJev: Bool {
         get { UserDefaults.standard.bool(forKey: "useOneJev") }
         set { UserDefaults.standard.set(newValue, forKey: "useOneJev") }
