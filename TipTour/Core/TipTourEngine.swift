@@ -1527,7 +1527,7 @@ final class TipTourEngine {
             return submission
         }
 
-        let workflowOutcome = await waitForWorkflowSettlement()
+        let workflowOutcome = await waitForWorkflowSettlement(traceID: traceID)
         if shouldRefreshPerceptionAfterWorkflowPlan(tracedPlan) {
             await refreshLocalPerception("harness workflow-plan post-action")
         }
@@ -2482,7 +2482,7 @@ final class TipTourEngine {
 
         let workflowOutcome: TipTourEngineWorkflowOutcome
         if submission.ok {
-            workflowOutcome = await waitForWorkflowSettlement()
+            workflowOutcome = await waitForWorkflowSettlement(traceID: traceID)
         } else {
             workflowOutcome = TipTourEngineWorkflowOutcome(
                 status: "not_started",
@@ -2552,13 +2552,13 @@ final class TipTourEngine {
         )
     }
 
-    private func waitForWorkflowSettlement() async -> TipTourEngineWorkflowOutcome {
+    private func waitForWorkflowSettlement(traceID: String) async -> TipTourEngineWorkflowOutcome {
         let startedAt = Date()
         let deadline = startedAt.addingTimeInterval(workflowSettlementTimeoutSeconds)
 
         while Date() < deadline {
             if Task.isCancelled {
-                WorkflowRunner.shared.stop()
+                if WorkflowRunner.shared.activePlan?.traceID == traceID { WorkflowRunner.shared.stop() }
                 return TipTourEngineWorkflowOutcome(status: "cancelled", reason: "cancelled",
                     message: "Stopped.", waitMs: Self.elapsedMilliseconds(since: startedAt))
             }
@@ -2589,7 +2589,7 @@ final class TipTourEngine {
                 )
             }
 
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            try? await Task.sleep(nanoseconds: traceID.hasPrefix("basalt_") ? 40_000_000 : 100_000_000)
         }
 
         return TipTourEngineWorkflowOutcome(

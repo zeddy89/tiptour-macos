@@ -14,7 +14,7 @@ let package = Package(
 )
 SWIFT
 cp TipTour/Voice/{VoiceProvider,VoiceDecision,BasaltDecision,CodexDecision,OpenAIRealtime,LocalSpeechModel,SpeechModelStore,LiveVoiceClient,GeminiLiveAudioPlayer,PCM16AudioConverter}.swift \
-   TipTour/Perception/{LocalTargetContinuity,LocalPerceptionTargetCache}.swift TipTour/Utilities/{PushToTalkShortcut,TipTourDefaults,ScreenRecordingRestart}.swift "$test_dir/Sources/VoiceCore/"
+   TipTour/Perception/{BasaltScene,LocalTargetContinuity,LocalPerceptionTargetCache}.swift TipTour/Utilities/{PushToTalkShortcut,TipTourDefaults,ScreenRecordingRestart}.swift "$test_dir/Sources/VoiceCore/"
 sed 's/@testable import TipTour/@testable import VoiceCore/' \
     TipTourTests/VoiceTests.swift > "$test_dir/Tests/VoiceCoreTests/VoiceTests.swift"
 swift test --package-path "$test_dir"

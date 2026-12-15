@@ -58,3 +58,4 @@ output="${BUILT_PRODUCTS_DIR:-$cache}"
 mkdir -p "$output"
 lipo -create "${libraries[@]}" -output "$output/libtiptour_driver.a"
 scripts/bundle-speech.sh
+scripts/bundle-parakeet.sh

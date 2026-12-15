@@ -18,7 +18,7 @@ struct ProviderSetupView: View {
             .controlSize(showSpeechModels ? .large : .regular)
             .pointerCursor()
             if provider == .basalt {
-                BasaltSetupView(companionManager: companionManager)
+                BasaltSetupView(companionManager: companionManager, detailed: showSpeechModels)
             } else if provider == .chatGPT {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -57,7 +57,7 @@ struct ProviderSetupView: View {
                                 onKeyChanged: companionManager.refreshProviderKeyStatus)
                     .id(provider)
             }
-            if showSpeechModels {
+            if showSpeechModels && !companionManager.usingLiveSpeech {
                 SpeechModelPicker(companionManager: companionManager)
             }
         }
@@ -72,6 +72,7 @@ struct ProviderSetupView: View {
 
 private struct BasaltSetupView: View {
     @ObservedObject var companionManager: CompanionManager
+    let detailed: Bool
     @State private var server = TipTourDefaults.basaltServer
     @State private var model = TipTourDefaults.basaltModel
 
@@ -92,8 +93,30 @@ private struct BasaltSetupView: View {
             }
             Toggle("Keep listening after each action", isOn: $companionManager.keepListening)
                 .toggleStyle(.switch).controlSize(.small).pointerCursor()
-            Text("Your server receives the transcript, control labels and positions. Audio and images stay on this Mac. Press Esc to stop.")
+            if detailed {
+                Toggle("Live transcription · Parakeet (English)", isOn: $companionManager.basaltStreaming)
+                    .toggleStyle(.switch).controlSize(.small).pointerCursor()
+                Toggle("Fast cursor", isOn: $companionManager.basaltFastCursor)
+                    .toggleStyle(.switch).controlSize(.small).pointerCursor()
+                if companionManager.usingLiveSpeech {
+                    Toggle("Send a crop near the cursor for visual requests", isOn: $companionManager.basaltVision)
+                        .toggleStyle(.switch).controlSize(.small).pointerCursor()
+                        .disabled(!companionManager.isScreenshotStreamingEnabled)
+                    if !companionManager.isScreenshotStreamingEnabled {
+                        Text("Enable Remote Screenshots in Privacy to allow crops.")
+                    }
+                    if !companionManager.basaltTiming.isEmpty {
+                        Text(companionManager.basaltTiming).monospacedDigit().textSelection(.enabled)
+                    }
+                }
+            }
+            Text(companionManager.usingLiveSpeech
+                 ? "Audio stays on this Mac. Your server receives the request, visible labels, positions, app, window title, focus, selection length, cursor, recent changes and last action. Speak to interrupt or press Esc to stop."
+                 : "Audio and images stay on this Mac. Your server receives the transcript, labels and positions.")
                 .foregroundStyle(DS.Colors.textSecondary)
+            if companionManager.canSendBasaltCrop {
+                Text("Icon and color requests may also share a screen crop.")
+            }
         }
         .textFieldStyle(.roundedBorder)
         .font(.system(size: 12))

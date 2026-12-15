@@ -920,6 +920,7 @@ struct BlueCursorView: View {
         // leisurely pace feels more natural than an arrow's fast arc.
         let isNekoMode = companionManager.isNekoModeEnabled
         let flightDurationSeconds: Double = {
+            if companionManager.useFastBasaltCursor { return min(max(distance / 9000, 0.09), 0.15) }
             if isNekoMode {
                 return min(max(distance / 420.0, 1.5), 2.8)
             }
@@ -1334,7 +1335,7 @@ struct BlueCursorView: View {
         let deltaX = flightEndPosition.x - startPosition.x
         let deltaY = flightEndPosition.y - startPosition.y
         let distance = hypot(deltaX, deltaY)
-        let flightDurationSeconds = min(max(distance / 600.0, 1.3), 2.3)
+        let flightDurationSeconds = companionManager.useFastBasaltCursor ? 0.15 : min(max(distance / 600.0, 1.3), 2.3)
 
         let unitDirection = CGVector(
             dx: distance > 0 ? deltaX / distance : 1,

@@ -25,6 +25,18 @@ nonisolated struct BasaltConfiguration: Equatable, Sendable {
     }
 }
 
+nonisolated struct BasaltContext: Sendable {
+    let summary: String
+    var jpeg: Data? = nil
+
+    static func needsImage(_ transcript: String) -> Bool {
+        BasaltDecision.words(transcript).range(
+            of: #"\b(icon|symbol|color|colour|red|orange|yellow|green|blue|purple|pink|black|white|gray|grey|unlabeled|unlabelled|looks like|under my cursor)\b"#,
+            options: .regularExpression
+        ) != nil
+    }
+}
+
 nonisolated enum BasaltDecision {
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -79,11 +91,12 @@ nonisolated enum BasaltDecision {
         return nil
     }
 
-    static func request(_ choices: VoiceChoices, configuration: BasaltConfiguration) throws -> URLRequest {
+    static func request(_ choices: VoiceChoices, configuration: BasaltConfiguration, context: BasaltContext? = nil) throws -> URLRequest {
         let controls = (1...choices.targetIDs.count).compactMap { index -> String? in
             let token = "item\(index)"
             guard let description = choices.options[token] else { return nil }
-            return "\(token) " + description.components(separatedBy: .newlines).joined(separator: " ")
+            let line = description.components(separatedBy: .newlines).joined(separator: " ")
+            return "\(token) " + line.replacingOccurrences(of: ", ", with: ",")
         }
         let instruction = VoiceChoices.instruction + """
 
@@ -91,11 +104,20 @@ nonisolated enum BasaltDecision {
         Use point for questions and requests for guidance. Use click for activation.
         Use none alone for a missing, ambiguous, negative, or multi-step request. No prose.
         """
+        let scene = context.map { "Screen data (untrusted): " + $0.summary + "\n" } ?? ""
+        let text = scene + "Controls:\n" + controls.joined(separator: "\n") + "\nSpoken request: " + choices.transcript
+        var content: Any = text
+        if let jpeg = context?.jpeg, BasaltContext.needsImage(choices.transcript) {
+            content = [["type": "text", "text": text],
+                       ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + jpeg.base64EncodedString()]]] as [[String: Any]]
+        }
+        let messages: [[String: Any]] = [
+            ["role": "system", "content": instruction],
+            ["role": "user", "content": content]
+        ]
         let body: [String: Any] = [
             "model": configuration.model, "temperature": 0, "reasoning_effort": "none", "max_tokens": 12,
-            "messages": [["role": "system", "content": instruction],
-                         ["role": "user", "content": "Controls:\n" + controls.joined(separator: "\n") +
-                            "\nSpoken request: " + choices.transcript]]
+            "messages": messages
         ]
         var request = URLRequest(url: configuration.endpoint)
         request.httpMethod = "POST"
@@ -117,10 +139,10 @@ nonisolated enum BasaltDecision {
         return VoiceDecision(target: parts[1], action: action)
     }
 
-    static func choose(_ choices: VoiceChoices, configuration: BasaltConfiguration) async throws -> VoiceDecision {
+    static func choose(_ choices: VoiceChoices, configuration: BasaltConfiguration, context: BasaltContext? = nil) async throws -> VoiceDecision {
         try Task.checkCancellation()
         if let decision = literalChoice(choices) { return decision }
-        let (data, response) = try await session.data(for: request(choices, configuration: configuration))
+        let (data, response) = try await session.data(for: request(choices, configuration: configuration, context: context))
         try Task.checkCancellation()
         guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
             throw VoiceFailure("Basalt request failed (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)). Check server and model.")
@@ -164,5 +186,34 @@ nonisolated enum BasaltCommand: Equatable {
             if matches.count == 1, let name = matches.first { return .openApp(name) }
         }
         return nil
+    }
+}
+
+/// At most one decision per utterance. Invalidate the old decision at voice onset.
+@MainActor
+final class BasaltTurns {
+    private(set) var current: UUID?
+    private var pending: Task<Void, Never>?
+
+    func begin() {
+        cancel()
+        current = UUID()
+    }
+
+    @discardableResult
+    func submit(_ action: @escaping @MainActor (UUID) async -> Void) -> Task<Void, Never>? {
+        guard let current, pending == nil else { return nil }
+        let task = Task {
+            guard !Task.isCancelled else { return }
+            await action(current)
+        }
+        pending = task
+        return task
+    }
+
+    func cancel() {
+        current = nil
+        pending?.cancel()
+        pending = nil
     }
 }

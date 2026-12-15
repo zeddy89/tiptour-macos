@@ -111,7 +111,7 @@ struct CompanionPanelView: View {
             Button { SettingsSection.models.open() } label: {
                 HStack(spacing: 10) {
                     Image(systemName: "mic").frame(width: 18)
-                    Text(companionManager.speechModel?.name ?? companionManager.voiceProvider.modelTitle)
+                    Text(companionManager.usingLiveSpeech ? "Parakeet Live" : companionManager.speechModel?.name ?? companionManager.voiceProvider.modelTitle)
                         .lineLimit(1)
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 10))
@@ -164,7 +164,7 @@ struct CompanionPanelView: View {
                 .pointerCursor()
             }
             if companionManager.voiceProvider.selectsControls {
-                Label("Audio and images stay on this Mac", systemImage: "lock")
+                Label(companionManager.canSendBasaltCrop ? "Visual requests can share a crop" : "Audio and images stay on this Mac", systemImage: companionManager.canSendBasaltCrop ? "eye" : "lock")
                     .foregroundStyle(DS.Colors.textSecondary)
             } else {
                 quickToggle("Remote Screenshots", isOn: Binding(

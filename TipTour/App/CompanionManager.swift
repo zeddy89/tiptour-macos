@@ -1,3 +1,4 @@
+import RealtimeSpeech
 import ApplicationServices
 import AVFoundation
 import Combine
@@ -19,6 +20,22 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var jevRoute = TipTourDefaults.jevRoute
     @Published private(set) var basaltServer = TipTourDefaults.basaltServer
     @Published private(set) var basaltModel = TipTourDefaults.basaltModel
+    @Published var basaltStreaming = TipTourDefaults.basaltStreaming {
+        didSet { TipTourDefaults.basaltStreaming = basaltStreaming }
+    }
+    @Published var basaltVision = TipTourDefaults.basaltVision {
+        didSet {
+            TipTourDefaults.basaltVision = basaltVision
+            if !basaltVision { scene?.image = nil }
+        }
+    }
+    @Published var basaltFastCursor = TipTourDefaults.basaltFastCursor {
+        didSet { TipTourDefaults.basaltFastCursor = basaltFastCursor }
+    }
+    @Published private(set) var basaltTiming = ""
+    var usingLiveSpeech: Bool { voiceProvider == .basalt && basaltStreaming }
+    var canSendBasaltCrop: Bool { usingLiveSpeech && basaltVision && isScreenshotStreamingEnabled }
+    var useFastBasaltCursor: Bool { voiceProvider == .basalt && voiceSessionID != nil && basaltFastCursor }
     @Published var keepListening = TipTourDefaults.keepListening {
         didSet { TipTourDefaults.keepListening = keepListening }
     }
@@ -985,6 +1002,7 @@ final class CompanionManager: ObservableObject {
     @Published var isScreenshotStreamingEnabled: Bool = TipTourDefaults.isScreenshotStreamingEnabled
 
     func setScreenshotStreamingEnabled(_ enabled: Bool) {
+        if !enabled { scene?.image = nil }
         isScreenshotStreamingEnabled = enabled
         TipTourDefaults.isScreenshotStreamingEnabled = enabled
         voiceBackend?.setScreenshotStreamingEnabled(enabled)
@@ -1248,6 +1266,26 @@ final class CompanionManager: ObservableObject {
         scheduleNativeDetectionOverlayRefresh(reason: "screen parameters changed", debounceNanoseconds: 0)
     }
 
+    private static func overlayRecords(_ detectedElements: [NativeElementDetector.DetectedElement]) -> [[String: Any]] {
+        detectedElements.map { detectedElement in
+            [
+                "bbox": [
+                    Int(detectedElement.bbox.minX),
+                    Int(detectedElement.bbox.minY),
+                    Int(detectedElement.bbox.maxX),
+                    Int(detectedElement.bbox.maxY)
+                ],
+                "center": [
+                    Int(detectedElement.center.x),
+                    Int(detectedElement.center.y)
+                ],
+                "conf": detectedElement.confidence,
+                "label": detectedElement.label,
+                "source": detectedElement.source
+            ] as [String: Any]
+        }
+    }
+
     private func refreshNativeDetectionOverlay(reason: String) async {
         do {
             let capturedScreen = try await CompanionScreenCaptureUtility.captureCursorScreenAsCGImage()
@@ -1256,23 +1294,7 @@ final class CompanionManager: ObservableObject {
             let capturedDisplayFrame = capturedScreen.displayFrame
             let detectedElements = await NativeElementDetector.shared.detectElements(in: capturedImage)
             try Task.checkCancellation()
-            var overlayElements = detectedElements.map { detectedElement in
-                [
-                    "bbox": [
-                        Int(detectedElement.bbox.minX),
-                        Int(detectedElement.bbox.minY),
-                        Int(detectedElement.bbox.maxX),
-                        Int(detectedElement.bbox.maxY)
-                    ],
-                    "center": [
-                        Int(detectedElement.center.x),
-                        Int(detectedElement.center.y)
-                    ],
-                    "conf": detectedElement.confidence,
-                    "label": detectedElement.label,
-                    "source": detectedElement.source
-                ] as [String: Any]
-            }
+            let overlayElements = Self.overlayRecords(detectedElements)
             guard shouldRunNativeDetection else { return }
             detectionOverlayImageSize = [capturedImage.width, capturedImage.height]
             if isDetectionOverlayEnabled {
@@ -2350,9 +2372,133 @@ final class CompanionManager: ObservableObject {
             .joined(separator: " ")
     }
 
-    var canSubmitRecording: Bool { recording != nil && voiceState == .listening }
+    private var basaltMicrophone: BasaltMicrophone?
+    private let liveTurns = BasaltTurns()
+    private var sceneLoop: Task<Void, Never>?
+    private var sceneSample: Task<Void, Never>?
+    private var scene: BasaltScene?
+    private var pointerDismissal: Task<Void, Never>?
+    private var previousAction: String?
+    private var pauseMS = 0
+
+    private func beginBasaltStream(sessionID: UUID) throws {
+        let microphone = BasaltMicrophone()
+        basaltMicrophone = microphone
+        try microphone.start { [weak self] event in
+            guard let self, self.voiceSessionID == sessionID else { return }
+            self.handleLiveSpeech(event, sessionID: sessionID)
+        } meter: { [weak self] level in
+            guard let self, self.voiceSessionID == sessionID else { return }
+            self.currentAudioPowerLevel = level
+        } ready: { [weak self] in
+            guard let self, self.voiceSessionID == sessionID else { return }
+            self.voiceState = .listening
+        } failure: { [weak self] error in
+            guard let self, self.voiceSessionID == sessionID else { return }
+            self.showVoiceError(error)
+        }
+
+        sceneLoop = Task { [weak self] in
+            while let self, !Task.isCancelled, self.voiceSessionID == sessionID {
+                if self.voiceState != .processing {
+                    self.sceneSample = Task { await self.sampleScene(sessionID: sessionID) }
+                    await self.sceneSample?.value
+                    guard self.voiceSessionID == sessionID else { return }
+                    self.sceneSample = nil
+                }
+                try? await Task.sleep(for: .milliseconds(self.liveTurns.current == nil ? 550 : 230))
+            }
+        }
+    }
+
+    private func sampleScene(sessionID: UUID) async {
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        let pid = app.processIdentifier
+        let now = Date()
+        guard let capture = try? await CompanionScreenCaptureUtility.captureCursorScreenAsCGImage(),
+              !Task.isCancelled, voiceSessionID == sessionID, app.isActive else { return }
+        let frame = capture.displayFrame
+        let image = capture.image
+        let old = scene.flatMap { $0.pid == pid && $0.frame == frame ? $0 : nil }
+        let info = Task.detached(priority: .userInitiated) {
+            (BasaltScene.thumbnail(of: image), BasaltScene.focusDescription(pid: pid))
+        }
+        let (thumbnail, focus) = await info.value
+        guard !Task.isCancelled, voiceSessionID == sessionID, app.isActive else { return }
+        let change = old.flatMap { BasaltScene.changes(from: $0.thumbnail, to: thumbnail) }
+        let targets: [LocalPerceptionTargetCache.SnapshotTarget]
+        let detected: Date
+        if let old, change == nil, focus == old.focus, !old.targets.isEmpty, now.timeIntervalSince(old.detected) < 1.6 {
+            targets = old.targets
+            detected = old.detected
+        } else {
+            detected = now
+            let elements = await NativeElementDetector.shared.detectElements(in: image)
+            guard !Task.isCancelled, voiceSessionID == sessionID, app.isActive else { return }
+            let local = LocalPerceptionTargetCache()
+            local.update(elements: Self.overlayRecords(elements),
+                         imageSize: CGSize(width: image.width, height: image.height), displayFrame: frame)
+            targets = local.currentTargets()
+        }
+        scene = BasaltScene(pid: pid, frame: frame, captured: now, detected: detected, thumbnail: thumbnail,
+                            change: change ?? old?.change, changedAt: change == nil ? old?.changedAt : now,
+                            focus: focus, targets: targets, image: canSendBasaltCrop ? image : nil)
+    }
+
+    private func handleLiveSpeech(_ event: StreamingRecognizer.Event, sessionID: UUID) {
+        switch event {
+        case .idle:
+            stopVoiceSession()
+        case .began:
+            // Cancel before awaiting a full transcript. A late HTTP result cannot arm a new click.
+            liveTurns.begin()
+            if WorkflowRunner.shared.activePlan?.traceID?.hasPrefix("basalt_") == true {
+                WorkflowRunner.shared.stop()
+            }
+            pointerDismissal?.cancel()
+            clearDetectedElementLocation()
+            lastTranscript = nil
+            voiceState = .listening
+            let app = NSWorkspace.shared.frontmostApplication
+            decisionApp = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : app
+            AccessibilityTreeResolver.userTargetAppOverride = decisionApp
+        case .partial(let text):
+            lastTranscript = text.isEmpty ? nil : text
+            if text.isEmpty { liveTurns.cancel() }
+        case .final(let text, let silence):
+            if BasaltDecision.shouldStop(text) { stopVoiceSession(); return }
+            guard liveTurns.current != nil else { return }
+            pauseMS = silence
+            voiceState = .processing
+            lastTranscript = text
+            liveTurns.submit { [weak self] turn in
+                guard let self else { return }
+                do {
+                    try Task.checkCancellation()
+                    try await selectSpokenControl(transcript: text, sessionID: sessionID)
+                } catch {
+                    guard !Task.isCancelled, voiceSessionID == sessionID, liveTurns.current == turn else { return }
+                    guard keepListening, allPermissionsGranted else { showVoiceError(error); return }
+                    previousAction = "no confirmed action"
+                    liveTurns.cancel()
+                    voiceState = .listening
+                    lastTranscript = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func recordBasaltTiming(since start: ContinuousClock.Instant, screen: Int, decision: Int, route: String) {
+        guard basaltMicrophone != nil else { return }
+        let elapsed = Int(start.duration(to: .now) / .milliseconds(1))
+        basaltTiming = "Pause \(pauseMS) · screen wait \(screen) · \(route) \(decision) · action and checks \(max(0, elapsed - screen - decision)) ms"
+        print("[Basalt] \(basaltTiming)")
+    }
+
+    var canSubmitRecording: Bool { (recording != nil || liveTurns.current != nil) && voiceState == .listening }
 
     func toggleVoice() {
+        if canSubmitRecording, let basaltMicrophone { basaltMicrophone.submit(); return }
         if canSubmitRecording, let recording, let speechModel, let voiceSessionID {
             recordingMeter?.cancel()
             currentAudioPowerLevel = 0
@@ -2410,7 +2556,9 @@ final class CompanionManager: ObservableObject {
         voiceStartTask = Task {
             do {
                 try await Task.sleep(for: .milliseconds(10))
-                if let speechModel {
+                if usingLiveSpeech {
+                    try beginBasaltStream(sessionID: sessionID)
+                } else if let speechModel {
                     guard speechModel.isInstalled else {
                         throw VoiceFailure("Download \(speechModel.name) in Settings → Voice.")
                     }
@@ -2466,6 +2614,7 @@ final class CompanionManager: ObservableObject {
     }
 
     private func selectSpokenControl(transcript: String, sessionID: UUID) async throws {
+        let start = ContinuousClock.now
         guard let app = decisionApp, !app.isTerminated,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else {
             throw VoiceFailure("The active app changed. Try again.")
@@ -2477,27 +2626,52 @@ final class CompanionManager: ObservableObject {
             }
             try await performBasaltCommand(command, in: app)
             try Task.checkCancellation()
+            recordBasaltTiming(since: start, screen: 0, decision: 0, route: "local")
             try finishControlTurn(sessionID: sessionID)
             return
         }
-        // Reuse the detection that started with the microphone. A long utterance needs a newer frame.
-        await detectionOverlayTask?.value
-        try Task.checkCancellation()
-        var targets = LocalPerceptionTargetCache.shared.currentTargets(updatedAfter: decisionStarted)
-        if targets.isEmpty || (targets.first?.cacheAgeMs ?? 0) > 2500 {
-            let refreshedAt = Date()
-            await refreshNativeDetectionOverlay(reason: "spoken control refresh")
-            targets = LocalPerceptionTargetCache.shared.currentTargets(updatedAfter: refreshedAt)
+        var targets: [LocalPerceptionTargetCache.SnapshotTarget]
+        var context: BasaltContext?
+        if basaltMicrophone != nil {
+            await sceneSample?.value
+            try Task.checkCancellation()
+            if scene?.matches(app.processIdentifier, cursor: NSEvent.mouseLocation, at: Date()) != true {
+                await sampleScene(sessionID: sessionID)
+            }
+            try Task.checkCancellation()
+            let cursor = NSEvent.mouseLocation
+            guard let scene, scene.matches(app.processIdentifier, cursor: cursor, at: Date()) else {
+                throw VoiceFailure("Screen changed. Try again.")
+            }
+            targets = scene.targets
+            context = scene.context(app: app.localizedName ?? "app", cursor: cursor, previous: previousAction,
+                                    includeCrop: canSendBasaltCrop && BasaltContext.needsImage(transcript))
+        } else {
+            await detectionOverlayTask?.value
+            try Task.checkCancellation()
+            targets = LocalPerceptionTargetCache.shared.currentTargets(updatedAfter: decisionStarted)
+            if targets.isEmpty || (targets.first?.cacheAgeMs ?? 0) > 2500 {
+                let refreshedAt = Date()
+                await refreshNativeDetectionOverlay(reason: "spoken control refresh")
+                targets = LocalPerceptionTargetCache.shared.currentTargets(updatedAfter: refreshedAt)
+            }
         }
         try Task.checkCancellation()
         guard voiceSessionID == sessionID, app.isActive else { throw VoiceFailure("The active app changed. Try again.") }
         let choices = try VoiceChoices(transcript: transcript, candidates: targets.map {
             VoiceChoices.Candidate(id: $0.id, label: $0.label, source: $0.source, box: $0.normalizedBox2D)
         })
+        let screenMS = Int(start.duration(to: .now) / .milliseconds(1))
         let decision: VoiceDecision
+        var route = "local"
         if voiceProvider == .basalt {
             let configuration = try BasaltConfiguration(server: basaltServer, model: basaltModel)
-            decision = try await BasaltDecision.choose(choices, configuration: configuration)
+            if let literal = BasaltDecision.literalChoice(choices) {
+                decision = literal
+            } else {
+                route = context?.jpeg == nil ? "server" : "vision"
+                decision = try await BasaltDecision.choose(choices, configuration: configuration, context: context)
+            }
         } else if voiceProvider == .jev {
             let key = KeychainStore.get(forKey: jevRoute.keyName) ?? ""
             decision = try await JevDecision.choose(choices, route: jevRoute, key: key)
@@ -2505,6 +2679,7 @@ final class CompanionManager: ObservableObject {
             decision = try await CodexDecision.choose(choices)
         }
         try Task.checkCancellation()
+        let decisionMS = Int(start.duration(to: .now) / .milliseconds(1)) - screenMS
         let targetID = try choices.targetID(for: decision)
         guard voiceSessionID == sessionID, !app.isTerminated, app.isActive,
               let target = targets.first(where: { $0.id == targetID }) else {
@@ -2521,14 +2696,26 @@ final class CompanionManager: ObservableObject {
         ), voiceTarget: (app.processIdentifier, target))
         try Task.checkCancellation()
         guard voiceSessionID == sessionID else { return }
+        recordBasaltTiming(since: start, screen: screenMS, decision: decisionMS, route: route)
         guard result.ok else { throw VoiceFailure(result.message ?? "The control changed. Try again.") }
+        if basaltMicrophone != nil {
+            previousAction = "\(execute ? decision.action.rawValue : "point") \(target.label) succeeded"
+        }
         if !execute, let matched = result.targets.first(where: { $0.id == result.plannedStep?.targetID }),
            matched.globalCenter.count == 2, matched.displayFrame.count == 4 {
             let frame = matched.displayFrame
             detectedElementScreenLocation = CGPoint(x: matched.globalCenter[0], y: matched.globalCenter[1])
             detectedElementDisplayFrame = CGRect(x: frame[0], y: frame[1], width: frame[2] - frame[0], height: frame[3] - frame[1])
             detectedElementBubbleText = matched.label
-            try await Task.sleep(for: .milliseconds(voiceProvider == .basalt && keepListening ? 950 : 2000))
+            if basaltMicrophone != nil && keepListening {
+                pointerDismissal = Task {
+                    try? await Task.sleep(for: .milliseconds(950))
+                    guard !Task.isCancelled, voiceSessionID == sessionID else { return }
+                    clearDetectedElementLocation()
+                }
+            } else {
+                try await Task.sleep(for: .milliseconds(voiceProvider == .basalt && keepListening ? 950 : 2000))
+            }
         }
         try finishControlTurn(sessionID: sessionID)
     }
@@ -2566,14 +2753,22 @@ final class CompanionManager: ObservableObject {
         let plan = WorkflowPlan(goal: type.rawValue, app: app.localizedName, steps: [step],
                                 traceID: TipTourActionTrace.makeID(source: "basalt"))
         let result = await tipTourEngine.submitSingleActionWorkflowPlanAndWait(plan)
+        try Task.checkCancellation()
         guard result.ok else { throw VoiceFailure(result.message ?? "Couldn’t finish the command.") }
+        if basaltMicrophone != nil { previousAction = "\(type.rawValue) \(label) succeeded" }
     }
 
     private func finishControlTurn(sessionID: UUID) throws {
         guard voiceSessionID == sessionID else { return }
         if voiceProvider == .basalt, keepListening, allPermissionsGranted {
-            clearDetectedElementLocation()
-            try beginRecording(sessionID: sessionID)
+            if basaltMicrophone != nil {
+                liveTurns.cancel()
+                lastTranscript = nil
+                voiceState = .listening
+            } else {
+                clearDetectedElementLocation()
+                try beginRecording(sessionID: sessionID)
+            }
         } else {
             endVoiceSession(cancelWorkflow: false)
         }
@@ -2618,6 +2813,21 @@ final class CompanionManager: ObservableObject {
 
     private func endVoiceSession(cancelWorkflow: Bool) {
         voiceSessionID = nil
+        if basaltMicrophone != nil {
+            AccessibilityTreeResolver.userTargetAppOverride = nil
+            clearDetectedElementLocation()
+        }
+        basaltMicrophone?.stop()
+        basaltMicrophone = nil
+        liveTurns.cancel()
+        sceneLoop?.cancel()
+        sceneLoop = nil
+        sceneSample?.cancel()
+        sceneSample = nil
+        pointerDismissal?.cancel()
+        pointerDismissal = nil
+        scene = nil
+        previousAction = nil
         if decisionApp != nil {
             decisionApp = nil
             clearDetectedElementLocation()

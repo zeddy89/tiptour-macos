@@ -8,9 +8,9 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 
 - Settings → Voice offers conversational Gemini 4 Live (`gemini-4-live`) or OpenAI GPT-Realtime-2.1 (`gpt-realtime-2.1`). Basalt is the default. Use macOS Keychain for API keys. Report save and removal failures accurately. Never read keys from environment variables, siblings or a hosted service.
 - JEV and ChatGPT are voice-only control selectors. JEV uses TypeSafe `jev-latest` (existing `jevAPIKey`) or OpenRouter `typesafe/jev-1.14` (separate `openRouterAPIKey`). ChatGPT uses a signed-in native Codex CLI in an ephemeral read-only session. Never read login files or pass API keys to the CLI. Keep tool access disabled and reject unexpected tool events.
-- Control selectors require local speech, defaulting to bundled Whisper Tiny. Detect YOLO/OCR targets during speech, submit once on a pause or second shortcut, and send only the transcript and labeled control choices with positions. Validate the chosen ID, original app and fresh overlapping detection before acting. Keep one action per request. Point only when requested or Auto-click is off.
+- JEV and ChatGPT require local speech, defaulting to bundled Whisper Tiny. Detect YOLO/OCR targets during speech, submit once on a pause or second shortcut, and send only the transcript and labeled control choices with positions. Validate the chosen ID, original app and fresh overlapping detection before acting. Keep one action per request. Point only when requested or Auto-click is off.
 - Direct audio opens the microphone before the socket handshake. The next shortcut ends the conversation. For Gemini and OpenAI with an on-device model selected, the next shortcut submits one local recording for transcription. Only the transcript and enabled context go to the provider for a spoken reply.
-- Basalt uses a saved HTTPS endpoint and model ID without a key. Never commit personal server details. Use local speech and one validated action per turn. Explicit launch, scroll and dictation commands use the shared workflow. Guidance requests may only point. Re-arm the microphone only after success with Keep listening enabled.
+- Basalt uses a saved HTTPS endpoint and model ID without a key. Never commit personal server details. Use local speech and one validated action per turn. Explicit launch, scroll and dictation commands use the shared workflow. Guidance requests may only point. Live mode uses the bundled English Parakeet EOU model. Keep audio on the Mac. Speech onset invalidates pending decisions. Limit the session to one current scene and the latest result. Only send cursor crops for visual requests when both Basalt vision and Remote Screenshots are enabled. The fallback recorder re-arms after success with Keep listening enabled.
 - Setup requires provider configuration, Microphone, Accessibility, Screen Recording, and Screen Content. Remote Screenshots controls off-device images independently of local grounding. The CUA switch gates input. Auto-click off allows point-only guidance.
 - Business Hand and Neko are mutually exclusive pointer styles for guidance. Keep the desktop clear between requests.
 - No text input mode, hosted proxy, separate planner, image generation, or video capture pipeline is bundled. Do not introduce them without a request.
@@ -30,7 +30,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 
 | File | Purpose |
 | --- | --- |
-| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,650 lines) |
+| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,850 lines) |
 | `TipTour/Core/TipTourEngine.swift` | Grounding, execution, validation and harness facade |
 | `TipTour/Perception/LocalTargetContinuity.swift` | Validate detection geometry across refreshes (~20 lines) |
 | `TipTour/Actions/ActionExecutor.swift` | Driver gates, target pinning, selection and clipboard protections (~970 lines) |
@@ -43,7 +43,14 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `scripts/build-driver.sh` | Guard local signing, download verified source and build each architecture (~60 lines) |
 | `TipTour/Voice/VoiceProvider.swift` | Model IDs, JEV routes, Keychain names, rates and events (~90 lines) |
 | `TipTour/Voice/VoiceDecision.swift` | Pause detection, bounded screen choices and JEV API (~150 lines) |
-| `TipTour/Voice/BasaltDecision.swift` | HTTPS request, constrained response, literal controls and native commands (~170 lines) |
+| `RealtimeSpeech/Package.swift` | Swift 6.2, FluidAudio 0.18.7 without optional traits (~15 lines) |
+| `RealtimeSpeech/Sources/RealtimeSpeech/StreamingRecognizer.swift` | Ordered 16 kHz speech, EOU, partials, timeout (~90 lines) |
+| `RealtimeSpeech/Tests/RealtimeSpeechTests/StreamingTests.swift` | Synthetic turns and idle cutoff (~45 lines) |
+| `TipTour/Voice/BasaltMicrophone.swift` | Bounded AVAudioEngine input stream (~90 lines) |
+| `TipTour/Perception/BasaltScene.swift` | Local snapshot, focus, changes and optional bounded crop (~120 lines) |
+| `scripts/bundle-parakeet.sh`, `scripts/parakeet-eou.sha256` | Pinned Core ML assets and verification (~45 lines) |
+| `scripts/test-streaming.sh`, `scripts/test-live-basalt.sh`, `scripts/LiveSmoke.swift` | Synthetic ASR and server smoke tests (~110 lines) |
+| `TipTour/Voice/BasaltDecision.swift` | HTTPS request, constrained response, literal controls and native commands (~220 lines) |
 | `scripts/test-basalt.sh` | Synthetic speech and live inference test without desktop input (~50 lines) |
 | `TipTour/Voice/CodexDecision.swift` | Codex sign-in checks and constrained structured control selection (~155 lines) |
 | `TipTour/Voice/LiveVoiceSession.swift` | Mic, playback, screenshot and tool lifecycle (~770 lines) |
@@ -63,16 +70,16 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `TipTour/UI/BusinessHandCursorView.swift` | Pointer rendering and motion (~90 lines) |
 | `TipTour/Utilities/ScreenRecordingRestart.swift` | Permission-only subprocess, grant transitions and relaunch (~100 lines) |
 | `TipTour/Utilities/KeychainStore.swift` | Device-local provider credentials (~100 lines) |
-| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity and permission transition tests (~400 lines) |
+| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity and permission transition tests (~480 lines) |
 | `scripts/test-voice.sh` | Isolated Swift test package (~20 lines) |
 
 See `docs/source-layout.md` for other directories.
 
 ## Build and verification
 
-Use Xcode, CMake and Rust 1.97.1 via rustup. Universal builds require `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Use the checked-in Apple Development settings and the developer’s ignored `Signing.local.xcconfig` for Debug and Release. Keep the team and bundle ID stable. Do not use ad hoc signing overrides for the installed app. On a new checkout see README.md for setup. Verify updates with `scripts/verify-signing.sh previous.app candidate.app` before replacing a signed build. This fork omits Sparkle, PostHog and automatic login registration. Build with `xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build`. First build fetches checksum-verified CUA 0.76.3 and locked crates including transcribe.cpp. CUA and speech weights are cached in `.build/cua` and `.build/speech`. Update the source tag, archive checksum, Cargo versions, lockfile and license notices together.
+Use Xcode with Swift 6.2+, CMake and Rust 1.97.1 via rustup. Universal builds require `rustup target add aarch64-apple-darwin x86_64-apple-darwin`. Use the checked-in Apple Development settings and the developer’s ignored `Signing.local.xcconfig` for Debug and Release. Keep the team and bundle ID stable. Do not use ad hoc signing overrides for the installed app. On a new checkout see README.md for setup. Verify updates with `scripts/verify-signing.sh previous.app candidate.app` before replacing a signed build. This fork omits Sparkle, PostHog and automatic login registration. Build with `xcodebuild -project tiptour-macos.xcodeproj -scheme tiptour-macos -configuration Debug build`. First build fetches checksum-verified CUA 0.76.3 and locked crates including transcribe.cpp. CUA and speech weights are cached in `.build/cua` and `.build/speech`. Update the source tag, archive checksum, Cargo versions, lockfile and license notices together.
 
-Run `scripts/test-voice.sh` and, after building once, `cargo test --locked --manifest-path RustDriver/Cargo.toml`. Run `scripts/test-local-speech.sh /path/to/Build/Products/Debug` to check bundled speech without recording. Rebuilt apps may need Screen Recording and Accessibility reapproved. Do not fix known non-blocking Swift 6 concurrency or deprecated `onChange` warnings as incidental cleanup.
+Run `scripts/test-voice.sh`, `scripts/test-streaming.sh` and, after building once, `cargo test --locked --manifest-path RustDriver/Cargo.toml`. Run `scripts/test-local-speech.sh /path/to/Build/Products/Debug` to check bundled speech without recording. Rebuilt apps may need Screen Recording and Accessibility reapproved. Do not fix known non-blocking Swift 6 concurrency or deprecated `onChange` warnings as incidental cleanup.
 
 ## Code Style & Conventions
 

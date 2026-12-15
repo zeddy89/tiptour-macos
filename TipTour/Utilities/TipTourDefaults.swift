@@ -55,6 +55,21 @@ enum TipTourDefaults {
         set { UserDefaults.standard.set(newValue, forKey: "basaltModel") }
     }
 
+    static var basaltStreaming: Bool {
+        get { UserDefaults.standard.object(forKey: "basaltStreaming") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "basaltStreaming") }
+    }
+
+    static var basaltFastCursor: Bool {
+        get { UserDefaults.standard.object(forKey: "basaltFastCursor") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "basaltFastCursor") }
+    }
+
+    static var basaltVision: Bool {
+        get { UserDefaults.standard.object(forKey: "basaltVision") as? Bool ?? false }
+        set { UserDefaults.standard.set(newValue, forKey: "basaltVision") }
+    }
+
     static var keepListening: Bool {
         get { UserDefaults.standard.object(forKey: "basaltKeepListening") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "basaltKeepListening") }

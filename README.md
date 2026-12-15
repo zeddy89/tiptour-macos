@@ -10,7 +10,7 @@ Allow Microphone, Accessibility, Screen Recording and the screen content check. 
 
 ## Try it
 
-Press **Control + Option** in another app. Pause after a command or press the shortcut again to submit. With **Keep listening** enabled, wait for the listening indicator before speaking again. Press **Escape** at any time or say “Stop listening” while listening. Each recording ends after 30 seconds at most.
+Press **Control + Option** in another app. Pause after a command or press the shortcut again to submit. With **Live transcription** enabled, wait for “Listening” and speak in English. Parakeet shows partial words as you speak. Start a correction to cancel a pending decision. Actions already delivered to an app cannot be undone this way. Press **Escape** or say “Stop listening” to end the session. Live sessions end after 30 seconds without a completed command.
 
 | Say | What happens |
 | --- | --- |
@@ -20,11 +20,19 @@ Press **Control + Option** in another app. Pause after a command or press the sh
 | “Scroll down” | Scrolls the active app |
 | “Type Hello from my Mac” | Enters the transcript after “Type” into the focused field |
 
-**Auto-click** and **Allow desktop actions** must both be on for input. Turn off Auto-click to try pointing first. This build processes one command per turn. It listens again after a successful action, with no audio capture during inference. It does not plan multi-step tasks, remember previous turns or speak replies in Basalt mode.
+**Auto-click** and **Allow desktop actions** must both be on for input. Turn off Auto-click to try pointing first. This build processes one command per turn. With **Keep listening** enabled you can give another command immediately. Basalt remembers the last result during the live session. It does not plan multi-step tasks or speak replies.
+
+### Live settings
+
+**Settings → Voice** shows the last live turn’s estimated speech pause, time waiting for screen data, model request time and action time including target checks. The server timing includes the network. Exact local matches skip inference. **Fast cursor** shortens pointer travel and the delay before a click. Turn off **Live transcription** to use the original recorder with Whisper Tiny or another downloaded model. In this mode the microphone closes during inference.
 
 ### What leaves the Mac
 
-When Basalt needs to choose a control, it gets the transcript and up to 160 labeled controls with detection sources and positions. These labels can include private text. Audio, screenshots and internal target IDs stay on the Mac. A reply must identify an offered control. The app checks the active application and refreshes the target before acting. There is no automatic fallback to a third-party provider.
+When Basalt needs to choose a control, it gets the transcript and up to 160 labeled controls with detection sources and positions. Live mode also includes the app and window title, focused role, selection length, cursor position, recent screen change bounds and last action result. Screen labels and window titles can include private text. Basalt does not request selected text from Accessibility. Audio and internal target IDs stay on the Mac.
+
+Screen analysis runs locally. A live session samples the display under the cursor, reuses detections on unchanged frames and clears session context on stop. Images are off by default. To use a vision-capable model, enable **Remote Screenshots** in Privacy and **Send a crop near the cursor for visual requests** in Voice. Move the pointer near the relevant controls and ask “Show me the blue icon.” Icon and color requests can include one JPEG cropped around the pointer, at most 704 pixels on its longer side. Other requests use text only.
+
+A reply must identify an offered control. The app checks the active application and refreshes the target before acting. There is no automatic fallback to a third-party provider.
 
 ## Other voice providers
 
@@ -58,7 +66,7 @@ Local transcription works offline. Provider decisions and spoken replies require
 
 - **Control + Shift** lets you paint over a region to focus a request.
 - **Auto-click** lets TipTour perform one desktop action per spoken turn. Turn it off to have TipTour point while you click. Turn off **Allow desktop actions** to block desktop input.
-- **Remote Screenshots** sends visual context to Gemini or OpenAI during conversations. Turn it off to keep screen images local. App names, accessibility labels, selected text, focus context and tool results can still be shared.
+- **Remote Screenshots** allows visual context for Gemini or OpenAI and gates optional Basalt crops. Turn it off to keep screen images local. App names, accessibility labels, selected text, focus context and tool results can still be shared.
 - In conversations, direct audio streams microphone audio to the provider. With an on-device model, TipTour transcribes a temporary WAV locally and deletes it after transcription or cancellation. The provider receives the transcript and enabled context. Both options use the selected provider for replies. Provider API charges may apply.
 
 ## Build and test
@@ -78,6 +86,8 @@ Build normally in Xcode or use the command below. The guard stops a build that w
 
 ### Build commands
 
+Use Swift 6.2 or newer. The local RealtimeSpeech package pins [FluidAudio](https://github.com/FluidInference/FluidAudio) 0.18.7. The build caches and verifies the 160 ms [Parakeet EOU model](https://huggingface.co/FluidInference/parakeet-realtime-eou-120m-coreml) (220 MiB) and bundles it for offline recognition.
+
 Xcode fetches and verifies the pinned [CUA Rust driver 0.76.3](https://github.com/trycua/cua/releases/tag/cua-driver-rs-v0.76.3) source on the first build. It also builds [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) and downloads the pinned [Whisper Tiny weights](https://huggingface.co/handy-computer/whisper-tiny-gguf) (46 MB) to the ignored cache in `.build/speech`. The build verifies their SHA-256 checksum before bundling them in TipTour.app. You can also build from the terminal.
 
 ```sh
@@ -91,4 +101,6 @@ For an end-to-end local test, run `scripts/test-local-speech.sh /path/to/Build/P
 See the [source layout](docs/source-layout.md), [local harness](docs/tiptour-agent-contract.md), [license](LICENSE), [CUA notices](TipTour/CUA-LICENSE.txt), and [speech licenses](TipTour/SPEECH-LICENSE.txt).
 
 
-For a live test, run `scripts/test-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id`. It synthesizes speech, transcribes it with the bundled model, and checks the server’s response against mock controls three times. It does not capture the screen or execute actions.
+Run `scripts/test-streaming.sh` to exercise partial transcripts, multiple turns and the idle cutoff with synthesized English speech. After a Release build, run `scripts/test-live-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id` to check the bundled Parakeet model, three mock Print requests and two synthetic color choices on a vision-capable server. The reported pause is measured in audio samples. Timing excludes actual screen analysis and input delivery.
+
+For a Whisper fallback test, run `scripts/test-basalt.sh /path/to/Build/Products/Release https://inference.example.com model-id`. It synthesizes speech, transcribes it with the bundled model, and checks the server’s response against mock controls three times. It does not capture the screen or execute actions.

@@ -132,7 +132,7 @@ struct TipTourSettingsView: View {
         case .privacy:
             settingsRow(
                 title: "Remote Screenshots",
-                subtitle: "Share screen images with Gemini or OpenAI during live voice sessions. JEV and ChatGPT always use local detection.",
+                subtitle: "Allow screen images for Gemini and OpenAI. Basalt also requires enabling cropped images in Voice.",
                 systemImage: "eye",
                 isOn: Binding(
                     get: { companionManager.isScreenshotStreamingEnabled },

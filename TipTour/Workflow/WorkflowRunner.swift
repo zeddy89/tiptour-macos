@@ -108,6 +108,7 @@ final class WorkflowRunner: ObservableObject {
     /// Cancels any in-flight resolution loop when the user skips, stops,
     /// or the plan advances for another reason.
     private var activeStepResolutionTask: Task<Void, Never>?
+    private var armedClickTask: Task<Void, Never>?
 
     /// Total budget for trying to find a step's element across retries.
     /// Covers animated menu opens, sheet transitions, and apps that take
@@ -127,7 +128,9 @@ final class WorkflowRunner: ObservableObject {
     /// auto-clicking on the user's behalf in Autopilot mode. Keep this
     /// short so harness-driven workflows feel responsive, while still
     /// leaving enough time for the overlay pointer to visibly lock on.
-    private let autopilotClickDelayAfterArmingSeconds: Double = 0.28
+    private var autopilotClickDelayAfterArmingSeconds: Double {
+        activePlan?.traceID?.hasPrefix("basalt_") == true && TipTourDefaults.basaltFastCursor ? 0.16 : 0.28
+    }
 
     /// Closure that returns whether Autopilot mode is currently
     /// enabled. Injected from `CompanionManager` at app start so we
@@ -278,6 +281,8 @@ final class WorkflowRunner: ObservableObject {
     /// Clear any active plan. Called when the user starts a new
     /// interaction or the session ends.
     func stop() {
+        armedClickTask?.cancel()
+        armedClickTask = nil
         activeStepResolutionTask?.cancel()
         activeStepResolutionTask = nil
         currentOperationToken = nil
@@ -982,7 +987,10 @@ final class WorkflowRunner: ObservableObject {
         guard isEnabled else { return }
 
         let targetAppHint = activePlan?.app
-        Task { [weak self] in
+        let basaltPID = activePlan?.traceID?.hasPrefix("basalt_") == true
+            ? AccessibilityTreeResolver.userTargetAppOverride?.processIdentifier : nil
+        armedClickTask?.cancel()
+        armedClickTask = Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(
                 nanoseconds: UInt64(self.autopilotClickDelayAfterArmingSeconds * 1_000_000_000)
@@ -991,8 +999,12 @@ final class WorkflowRunner: ObservableObject {
             // replaced (e.g. user pressed the hotkey again, or
             // app-switch pause kicked in) during the delay, don't
             // click stale state.
-            guard operationToken == self.currentOperationToken else { return }
+            guard !Task.isCancelled, operationToken == self.currentOperationToken else { return }
             guard self.activePlan != nil, self.pausedReason == nil else { return }
+            if let basaltPID, NSWorkspace.shared.frontmostApplication?.processIdentifier != basaltPID {
+                self.pause(.userSwitchedToUnrelatedApp(bundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "another app"))
+                return
+            }
 
             let targetApp: NSRunningApplication? = {
                 guard let hint = targetAppHint else { return nil }

@@ -401,3 +401,80 @@ struct ScreenRecordingGrantTests {
         #expect(!idle && requested && !throttled && !expired && opened && returned)
     }
 }
+
+struct BasaltSceneTests {
+    @Test func changesAndFreshness() {
+        let empty = [UInt8](repeating: 0, count: 120 * 80)
+        var changed = empty
+        changed[120 * 40 + 60] = 250
+        #expect(BasaltScene.changes(from: empty, to: empty) == nil)
+        let region = BasaltScene.changes(from: empty, to: changed)
+        #expect(region?.minX == 0.5 && region?.minY == 0.5)
+        let now = Date()
+        let scene = BasaltScene(pid: 2, frame: CGRect(x: -1000, y: 0, width: 1000, height: 500),
+            captured: now, detected: now, thumbnail: empty, change: region, changedAt: now,
+            focus: "AXButton", targets: [], image: nil)
+        let point = CGPoint(x: -750, y: 400)
+        #expect(scene.matches(2, cursor: point, at: now))
+        #expect(!scene.matches(3, cursor: point, at: now))
+        #expect(!scene.matches(2, cursor: point, at: now.addingTimeInterval(2)))
+        #expect(!scene.matches(2, cursor: CGPoint(x: 30, y: 40), at: now))
+        let context = scene.context(app: "Test", cursor: point, previous: "point Save succeeded", includeCrop: true)
+        #expect(context.jpeg == nil)
+        #expect(context.summary.contains("cursor(y,x)=200,250"))
+        #expect(context.summary.contains("point Save succeeded"))
+        #expect(context.summary.contains("changed="))
+    }
+
+    @Test func imageRequiresVisualRequestAndOptIn() throws {
+        let canvas = try #require(CGContext(data: nil, width: 2000, height: 1000, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let image = try #require(canvas.makeImage())
+        let scene = BasaltScene(pid: 2, frame: CGRect(x: 0, y: 0, width: 1000, height: 500), captured: Date(),
+            detected: Date(), thumbnail: [], change: nil, changedAt: nil, focus: "AXButton", targets: [], image: image)
+        let config = try BasaltConfiguration(server: "https://example.org", model: "mock")
+        for (phrase, optIn, expected) in [("Show the icon", false, false), ("Show Save", true, false),
+                                          ("Show the blue icon", true, true)] {
+            let choices = try VoiceChoices(transcript: phrase, candidates: [
+                .init(id: "private", label: "Save", source: "OCR", box: [1, 2, 3, 4])])
+            let context = scene.context(app: "Test", cursor: CGPoint(x: 500, y: 250), previous: nil, includeCrop: optIn)
+            let request = try BasaltDecision.request(choices, configuration: config, context: context)
+            let text = String(decoding: try #require(request.httpBody), as: UTF8.self)
+            #expect(text.contains("image_url") == expected)
+            #expect(!text.contains("private"))
+            if expected {
+                let jpeg = try #require(context.jpeg)
+                let decoded = try #require(NSBitmapImageRep(data: jpeg))
+                #expect(decoded.pixelsWide == 704)
+                #expect(decoded.pixelsHigh < 500)
+            }
+        }
+    }
+}
+
+@MainActor
+struct BasaltTurnTests {
+    @Test func interruptionsRejectDuplicatesAndLateDecisions() async throws {
+        let turns = BasaltTurns()
+        var delivered = [String]()
+        var resume: CheckedContinuation<Void, Never>?
+        turns.begin()
+        let first = try #require(turns.submit { id in
+            await withCheckedContinuation { resume = $0 }
+            guard !Task.isCancelled, turns.current == id else { return }
+            delivered.append("stale")
+        })
+        while resume == nil { await Task.yield() }
+        let duplicate = turns.submit { _ in delivered.append("duplicate") }
+        #expect(duplicate == nil)
+        turns.begin()
+        #expect(first.isCancelled)
+        let replacement = try #require(turns.submit { _ in delivered.append("new") })
+        resume?.resume()
+        await first.value
+        await replacement.value
+        #expect(delivered == ["new"])
+        turns.cancel()
+        #expect(turns.current == nil)
+    }
+}

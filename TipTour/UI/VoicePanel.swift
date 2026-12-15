@@ -73,7 +73,7 @@ struct VoicePanelView: View {
                 return "Listening · Esc to stop"
             }
             return companionManager.voiceProvider.selectsControls ? "Listening · pause to send" : "Listening…"
-        case .processing: return companionManager.speechModel == nil ? "Thinking…" : "Transcribing…"
+        case .processing: return companionManager.usingLiveSpeech || companionManager.speechModel == nil ? "Thinking…" : "Transcribing…"
         case .responding: return "Speaking…"
         }
     }

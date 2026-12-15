@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AABC12345678901234567001 /* RealtimeSpeech in Frameworks */ = {isa = PBXBuildFile; productRef = AABC12345678901234567002 /* RealtimeSpeech */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -56,6 +57,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AABC12345678901234567001 /* RealtimeSpeech in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -143,6 +145,7 @@
 			);
 			name = "tiptour-macos";
 			packageProductDependencies = (
+				AABC12345678901234567002 /* RealtimeSpeech */,
 			);
 			productName = TipTour;
 			productReference = 28F22CBF2F56440300A0FC59 /* TipTour.app */;
@@ -227,6 +230,7 @@
 			mainGroup = 28F22CB62F56440300A0FC59;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				AABC12345678901234567003 /* RealtimeSpeech */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 28F22CC02F56440300A0FC59 /* Products */;
@@ -616,6 +620,21 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		AABC12345678901234567003 /* RealtimeSpeech */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = RealtimeSpeech;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		AABC12345678901234567002 /* RealtimeSpeech */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AABC12345678901234567003 /* RealtimeSpeech */;
+			productName = RealtimeSpeech;
+		};
+/* End XCSwiftPackageProductDependency section */
 
 	};
 	rootObject = 28F22CB72F56440300A0FC59 /* Project object */;
