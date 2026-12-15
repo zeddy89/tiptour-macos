@@ -28,8 +28,12 @@ import RealtimeSpeech
         defer { tunnel.stop() }
         let endpoint = try await tunnel.endpoint(for: args[1])
         _ = try await OneJevDecision.check(endpoint: endpoint)
+        let comparingEndpoints = args.count > 6 && args[6] == "endpoint"
         let recognizer = StreamingRecognizer()
-        try await recognizer.load(directory: URL(fileURLWithPath: args[2]))
+        let adaptive = StreamingRecognizer(adaptive: true)
+        let directoryURL = URL(fileURLWithPath: args[2])
+        try await recognizer.load(directory: directoryURL)
+        if comparingEndpoints { try await adaptive.load(directory: directoryURL) }
         let image = LiveSmoke.grid()
         let initial = try await LiveSmoke.detect(image)
         let targets = initial.map {
@@ -47,24 +51,30 @@ import RealtimeSpeech
                 let speech = try samples(directory.appendingPathComponent("\(index+1).wav"))
                 let pair = round * cases.count + index + 1
                 let context = BasaltContext(summary: "app=Demo window=Trial \(pair) focus=AXButton cursor(y,x)=100,80")
-                // Decode once, then replay the very same timed hypotheses into each mode.
-                // Include the actual recognition cost of the final chunk in every arm.
-                var timeline: [(Int, Int, StreamingRecognizer.Event)] = []
-                for offset in stride(from: 0, to: speech.count, by: 320) {
-                    let chunk = Array(speech[offset..<min(offset + 320, speech.count)])
-                    let began = ContinuousClock.now
-                    let events = try await recognizer.accept(chunk)
-                    let processing = Int(began.duration(to: .now) / .milliseconds(1))
-                    for event in events {
-                        timeline.append(((offset + 320) / 16 + processing, processing, event))
-                    }
-                }
-                let modes = ["build5", "baseline", "predictive"]
-                let shift = (index + round) % 3
+                let modes = comparingEndpoints ? ["build6", "adaptive", "build7"] : ["build5", "baseline", "predictive"]
+                let shift = (index + round) % modes.count
                 var order = Array(modes[shift...] + modes[..<shift])
                 if !round.isMultiple(of: 2) { order.reverse() }
+                var timeline: [(Int, Int, StreamingRecognizer.Event)] = []
                 for (position, mode) in order.enumerated() {
-                    let predictive = mode == "predictive"
+                    // Endpoint comparisons must decode identical PCM independently.
+                    // Prediction comparisons share a transcript and the same update times.
+                    if comparingEndpoints || position == 0 {
+                        let decoder = comparingEndpoints && mode != "build6" ? adaptive : recognizer
+                        if comparingEndpoints { await decoder.resetSession() }
+                        timeline.removeAll()
+                        for offset in stride(from: 0, to: speech.count, by: 320) {
+                            let end = min(offset + 320, speech.count)
+                            let chunk = Array(speech[offset..<end])
+                            let began = ContinuousClock.now
+                            let events = try await decoder.accept(chunk)
+                            let processing = Int(began.duration(to: .now) / .milliseconds(1))
+                            for event in events {
+                                timeline.append((end / 16 + processing, processing, event))
+                            }
+                        }
+                    }
+                    let predictive = comparingEndpoints || mode == "predictive"
                     let controls = mode == "build5" ? targets : OneJevDecision.distinctControls(targets)
                     let turn = UUID()
                     let prediction = OneJevPrediction()
@@ -74,7 +84,14 @@ import RealtimeSpeech
                     }
                     var lastLaunch: ContinuousClock.Instant?
                     var finals = 0
-                    let origin = ContinuousClock.now
+                    // Skip only the idle time before any inference could start.
+                    // Keep all subsequent partial, final and verification timing intact.
+                    let firstRequest = timeline.first { _, _, event in
+                        if case .partial(let text) = event { return OneJevPrediction.eligible(text) }
+                        return false
+                    }
+                    let skip = comparingEndpoints ? max(0, (firstRequest?.0 ?? 0) - 40) : 0
+                    let origin = ContinuousClock.now.advanced(by: .milliseconds(-skip))
                     for (time, processing, event) in timeline {
                         let arrival = origin.advanced(by: .milliseconds(time))
                         try await Task.sleep(until: arrival, clock: .continuous)
@@ -84,7 +101,7 @@ import RealtimeSpeech
                             guard predictive else { continue }
                             prediction.revise(text)
                             if OneJevPrediction.eligible(text) {
-                                prediction.offer(try input(text)) { candidate in
+                                prediction.offer(try input(text), localGuidance: mode == "build7") { candidate in
                                     lastLaunch = .now
                                     return try await OneJevDecision.evaluate(candidate.choices, endpoint: endpoint, context: candidate.context)
                                 }
@@ -101,7 +118,9 @@ import RealtimeSpeech
                                     throw VoiceFailure("No clear match. Please repeat the intended action.")
                                 }
                                 let decision: VoiceDecision
-                                if let cached = try await prediction.consume(final) { decision = cached }
+                                if mode == "build7", let local = OneJevPrediction.exactGuidance(final.choices) {
+                                    decision = local
+                                } else if let cached = try await prediction.consume(final) { decision = cached }
                                 else { decision = try await OneJevDecision.choose(final.choices, endpoint: endpoint, context: context) }
                                 let recheck = ContinuousClock.now
                                 wait = Int(start.duration(to: recheck) / .milliseconds(1))
@@ -119,7 +138,8 @@ import RealtimeSpeech
                                 wait = Int(start.duration(to: .now) / .milliseconds(1))
                             }
                             let total = silence + processing + Int(arrival.duration(to: .now) / .milliseconds(1))
-                            let hit = prediction.hit?.rawValue ?? "none"
+                            let local = mode == "build7" && OneJevPrediction.exactGuidance(final.choices) != nil
+                            let hit = local ? "local" : prediction.hit?.rawValue ?? "none"
                             let lead = prediction.hit == nil ? 0 : Int((lastLaunch ?? start).duration(to: start) / .milliseconds(1))
                             let row = [String(pair), mode, String(position + 1), String(controls.count), example[1], text, example[0], target, action,
                                        String(prediction.sent), hit, String(lead), String(silence), String(wait), String(check), String(total)]

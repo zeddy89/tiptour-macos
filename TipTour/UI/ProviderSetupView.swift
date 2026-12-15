@@ -123,6 +123,9 @@ private struct BasaltSetupView: View {
                 Toggle("Fast cursor", isOn: $companionManager.basaltFastCursor)
                     .toggleStyle(.switch).controlSize(.small).pointerCursor()
                 if companionManager.usingLiveSpeech {
+                    Toggle("Adaptive speech end", isOn: $companionManager.adaptiveEndpoint)
+                        .toggleStyle(.switch).controlSize(.small).pointerCursor()
+                        .help("Starting with the next session, finish stable pointing requests sooner. Clicks and dictation keep the usual pause.")
                     if companionManager.useOneJev {
                         Toggle("Predict while speaking", isOn: $companionManager.predictiveInference)
                             .toggleStyle(.switch).controlSize(.small).pointerCursor()

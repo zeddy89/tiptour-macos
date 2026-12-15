@@ -53,7 +53,12 @@ final class OneJevPrediction {
 
     static func hasCorrection(_ text: String) -> Bool {
         let words = BasaltDecision.words(text).split(separator: " ")
-        return words.dropFirst(2).contains { ["actually", "no", "instead", "scratch"].contains($0) }
+        return words.dropFirst(2).contains { word in
+            // In rapid corrections Parakeet can attach a consonant and spell “actually” phonetically.
+            let token = word.trimmingCharacters(in: .punctuationCharacters)
+            return ["actually", "ackually", "no", "instead", "scratch"].contains(token)
+                || (token.count == 9 && ["actually", "ackually"].contains(String(token.dropFirst())))
+        }
     }
 
     static func eligible(_ text: String) -> Bool {
@@ -67,12 +72,28 @@ final class OneJevPrediction {
         return true
     }
 
-    func offer(_ input: Input, infer: @escaping Inference) {
+    // An early endpoint leaves less time for speculation. Resolve only unambiguous
+    // guidance locally and keep the ordinary fresh target check in the action path.
+    static func exactGuidance(_ choices: VoiceChoices) -> VoiceDecision? {
+        let phrase = BasaltDecision.words(choices.transcript)
+        guard BasaltDecision.requestedAction(phrase) == .point, !hasCorrection(phrase),
+              !BasaltDecision.rejectCompoundRequest(phrase), !BasaltContext.needsImage(phrase),
+              let prefix = ["where is ", "where are ", "show me where to ", "show me where ", "show me "]
+                .first(where: { phrase.hasPrefix($0) }) else { return nil }
+        let label = String(phrase.dropFirst(prefix.count))
+        guard !label.isEmpty else { return nil }
+        let matches = choices.labels.filter { BasaltDecision.words($0.value) == label }
+        guard matches.count == 1, let token = matches.first?.key else { return nil }
+        return VoiceDecision(target: token, action: .point)
+    }
+
+    func offer(_ input: Input, localGuidance: Bool = false, infer: @escaping Inference) {
         if turnID != input.turn { reset(); turnID = input.turn }
         if active?.matches(input) == true { return }
         discard()
         let choices = input.choices
         guard sent < 2, input.context.jpeg == nil, Self.eligible(choices.transcript),
+              (!localGuidance || Self.exactGuidance(choices) == nil),
               BasaltDecision.literalChoice(choices) == nil else { return }
         let last = BasaltDecision.words(choices.transcript).split(separator: " ").last ?? ""
         // Complete control words can start earlier. Debounce token fragments and filler.

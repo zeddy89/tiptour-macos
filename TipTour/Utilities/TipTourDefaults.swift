@@ -70,6 +70,11 @@ enum TipTourDefaults {
         set { UserDefaults.standard.set(newValue, forKey: "useOneJev") }
     }
 
+    static var adaptiveEndpoint: Bool {
+        get { UserDefaults.standard.bool(forKey: "adaptiveEndpoint") }
+        set { UserDefaults.standard.set(newValue, forKey: "adaptiveEndpoint") }
+    }
+
     static var basaltStreaming: Bool {
         get { UserDefaults.standard.object(forKey: "basaltStreaming") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "basaltStreaming") }

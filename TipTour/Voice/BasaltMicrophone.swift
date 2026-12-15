@@ -11,19 +11,21 @@ final class BasaltMicrophone {
     private let engine = AVAudioEngine()
     private let channel = AsyncThrowingStream<Packet, Error>.makeStream(bufferingPolicy: .bufferingOldest(96))
     private var installed = false
+    private(set) var adaptive = false
     private var consumer: Task<Void, Never>?
 
-    func start(receive: @escaping @MainActor (StreamingRecognizer.Event) -> Void,
+    func start(adaptive: Bool = false, receive: @escaping @MainActor (StreamingRecognizer.Event) -> Void,
                meter: @escaping @MainActor (CGFloat) -> Void,
                ready: @escaping @MainActor () -> Void,
                failure: @escaping @MainActor (Error) -> Void) throws {
         guard let directory = Bundle.main.url(forResource: "ParakeetEOU", withExtension: nil) else {
             throw VoiceFailure("Parakeet is missing. Turn off live transcription in Voice to use Whisper.")
         }
+        self.adaptive = adaptive
         let stream = channel.stream
         consumer = Task { [weak self] in
             do {
-                let recognizer = StreamingRecognizer()
+                let recognizer = StreamingRecognizer(adaptive: adaptive)
                 try await recognizer.load(directory: directory)
                 try Task.checkCancellation()
                 guard let self else { return }

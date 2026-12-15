@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-if [[ $# -ne 4 ]]; then
+if [[ $# -ne 4 || ! "${TIPTOUR_COMPARISON:-prediction}" =~ ^(prediction|endpoint)$ ]]; then
     echo "Usage: $0 /path/to/Build/Products/Release ssh-alias output.csv rounds" >&2
     exit 1
 fi
@@ -41,4 +41,4 @@ swiftc -D PREDICTION_BENCH -profile-generate -O -parse-as-library -I "$sources/M
     TipTour/Voice/{VoiceProvider,LocalSpeechModel,VoiceDecision,OneJevTunnel,OneJevPrediction,OneJevDecision,BasaltDecision}.swift \
     TipTour/Perception/{NativeElementDetector,LocalPerceptionTargetCache,LocalTargetContinuity,BasaltScene}.swift scripts/LiveSmoke.swift scripts/PredictionBench.swift \
     -lc++ -o "$test_dir/test"
-LLVM_PROFILE_FILE="$test_dir/test.profraw" "$test_dir/test" "$2" "$products/TipTour.app/Contents/Resources/ParakeetEOU" "$test_dir" "$out" "$4"
+LLVM_PROFILE_FILE="$test_dir/test.profraw" "$test_dir/test" "$2" "$products/TipTour.app/Contents/Resources/ParakeetEOU" "$test_dir" "$out" "$4" "${TIPTOUR_COMPARISON:-prediction}"

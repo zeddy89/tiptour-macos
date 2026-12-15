@@ -33,6 +33,9 @@ final class CompanionManager: ObservableObject {
     }
     @Published private(set) var decisionStatus = ""
     @Published private(set) var checkingDecision = false
+    @Published var adaptiveEndpoint = TipTourDefaults.adaptiveEndpoint {
+        didSet { TipTourDefaults.adaptiveEndpoint = adaptiveEndpoint }
+    }
     @Published var basaltStreaming = TipTourDefaults.basaltStreaming {
         didSet { TipTourDefaults.basaltStreaming = basaltStreaming }
     }
@@ -2430,7 +2433,7 @@ final class CompanionManager: ObservableObject {
     private func beginBasaltStream(sessionID: UUID) throws {
         let microphone = BasaltMicrophone()
         basaltMicrophone = microphone
-        try microphone.start { [weak self] event in
+        try microphone.start(adaptive: adaptiveEndpoint) { [weak self] event in
             guard let self, self.voiceSessionID == sessionID else { return }
             self.handleLiveSpeech(event, sessionID: sessionID)
         } meter: { [weak self] level in
@@ -2503,7 +2506,8 @@ final class CompanionManager: ObservableObject {
               }))) else { return }
         let context = scene.context(app: app.localizedName ?? "app", cursor: cursor, previous: previousAction, includeCrop: false)
         prediction.offer(.init(turn: turn, pid: app.processIdentifier, display: scene.frame,
-                               choices: choices, context: context)) { [weak self] input in
+                               choices: choices, context: context),
+                         localGuidance: basaltMicrophone?.adaptive == true) { [weak self] input in
             guard let self else { throw CancellationError() }
             let endpoint = try await self.oneJevTunnel.endpoint(for: self.oneJevHost)
             try Task.checkCancellation()
@@ -2763,6 +2767,10 @@ final class CompanionManager: ObservableObject {
             let configuration = try BasaltConfiguration(server: basaltServer, model: basaltModel)
             if let literal = BasaltDecision.literalChoice(choices) {
                 decision = literal
+            } else if oneJevText, basaltMicrophone?.adaptive == true,
+                      let guidance = OneJevPrediction.exactGuidance(choices) {
+                decision = guidance
+                route = "local guidance"
             } else if useOneJev && context?.jpeg == nil {
                 route = "OneJev"
                 let endpoint = try await oneJevTunnel.endpoint(for: oneJevHost)

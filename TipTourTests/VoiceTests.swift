@@ -649,3 +649,30 @@ struct PredictionTests {
         #expect(OneJevDecision.distinctControls([label,button,other,extra]).count == 4)
     }
 }
+
+@MainActor
+struct AdaptiveGuidanceTests {
+    @Test func localGuidanceOnlyPointsAtAnExactUniqueLabel() async throws {
+        #expect(OneJevPrediction.hasCorrection("click the print button backually undo"))
+        #expect(OneJevPrediction.hasCorrection("click print actually, undo"))
+        let printLabel = VoiceChoices.Candidate(id: "print", label: "Print", source: "ocr", box: [0,0,10,10])
+        let other = VoiceChoices.Candidate(id: "other", label: "Print", source: "ocr", box: [20,0,30,10])
+        for phrase in ["Where is print?", "Show me where to Print", "Show me Print"] {
+            let unique = try VoiceChoices(transcript: phrase, candidates: [printLabel])
+            let result = OneJevPrediction.exactGuidance(unique)
+            #expect(result == VoiceDecision(target: "item1", action: .point))
+            let ambiguous = try VoiceChoices(transcript: phrase, candidates: [printLabel, other])
+            #expect(OneJevPrediction.exactGuidance(ambiguous) == nil)
+            let prediction = OneJevPrediction()
+            prediction.offer(.init(turn: UUID(), pid: 1, display: .zero, choices: unique, context: .init(summary: "")),
+                             localGuidance: true) { _ in Issue.record("Unneeded prediction"); return nil }
+            try await Task.sleep(for: .milliseconds(130))
+            #expect(prediction.sent == 0)
+        }
+        for phrase in ["Click Print", "Where is printer", "Show me where to print this document",
+                       "Type where is print", "Where is print then save", "Where is print actually save"] {
+            let choices = try VoiceChoices(transcript: phrase, candidates: [printLabel])
+            #expect(OneJevPrediction.exactGuidance(choices) == nil)
+        }
+    }
+}
