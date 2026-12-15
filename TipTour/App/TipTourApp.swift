@@ -10,6 +10,15 @@
 import SwiftUI
 
 @main
+enum TipTourEntryPoint {
+    static func main() {
+        if CommandLine.arguments.dropFirst().first == ScreenRecordingProbe.argument {
+            exit(CGPreflightScreenCaptureAccess() ? 0 : 1)
+        }
+        TipTourApp.main()
+    }
+}
+
 struct TipTourApp: App {
     @NSApplicationDelegateAdaptor(CompanionAppDelegate.self) var appDelegate
 

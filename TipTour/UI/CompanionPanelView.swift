@@ -56,7 +56,7 @@ struct CompanionPanelView: View {
     }
 
     private func resumeSetup() {
-        if companionManager.hasCompletedOnboarding {
+        if companionManager.hasCompletedOnboarding || CommandLine.arguments.contains(ScreenRecordingRestart.resumeArgument) {
             setupStep = companionManager.hasVoiceKey ? .permissions : .key
         }
     }

@@ -351,3 +351,53 @@ struct BasaltTests {
         #expect(!submit(level: 0, at: 0.65))
     }
 }
+
+struct ScreenRecordingGrantTests {
+    @Test func previouslyGrantedAccessDoesNotPromptOnLaunchOrRestart() {
+        var tracker = ScreenRecordingGrantTracker()
+        let first = tracker.observe(currentAccess: true)
+        let next = tracker.observe(currentAccess: true)
+        #expect(!first && !next)
+        #expect(!tracker.needsRestart)
+    }
+
+    @Test func freshProcessCanDetectAGrantWhileCurrentProcessIsStale() {
+        var tracker = ScreenRecordingGrantTracker()
+        let initial = tracker.observe(currentAccess: false)
+        let denied = tracker.observe(currentAccess: false, freshAccess: false)
+        let failed = tracker.observe(currentAccess: false, freshAccess: nil)
+        #expect(!initial && !denied && !failed)
+        let granted = tracker.observe(currentAccess: false, freshAccess: true)
+        #expect(granted && tracker.needsRestart)
+        let afterLater = tracker.observe(currentAccess: false)
+        #expect(!afterLater && tracker.needsRestart)
+        let sameGrant = tracker.observe(currentAccess: false, freshAccess: true)
+        #expect(!sameGrant)
+        let caughtUp = tracker.observe(currentAccess: true)
+        #expect(!caughtUp && !tracker.needsRestart)
+    }
+
+    @Test func directGrantOnlyPromptsOnce() {
+        var tracker = ScreenRecordingGrantTracker()
+        _ = tracker.observe(currentAccess: false)
+        let granted = tracker.observe(currentAccess: true)
+        let duplicate = tracker.observe(currentAccess: true)
+        #expect(granted && !duplicate)
+        _ = tracker.observe(currentAccess: false)
+        let regranted = tracker.observe(currentAccess: true)
+        #expect(regranted)
+    }
+
+    @Test func freshProbesAreLimitedToThePermissionFlow() {
+        var tracker = ScreenRecordingGrantTracker()
+        let now = Date()
+        let idle = tracker.shouldProbe(at: now, settingsActive: false)
+        tracker.requested(at: now)
+        let requested = tracker.shouldProbe(at: now, settingsActive: false)
+        let throttled = tracker.shouldProbe(at: now.addingTimeInterval(1), settingsActive: false)
+        let expired = tracker.shouldProbe(at: now.addingTimeInterval(100), settingsActive: false)
+        let opened = tracker.shouldProbe(at: now.addingTimeInterval(101), settingsActive: true)
+        let returned = tracker.shouldProbe(at: now.addingTimeInterval(200), settingsActive: false)
+        #expect(!idle && requested && !throttled && !expired && opened && returned)
+    }
+}

@@ -6,7 +6,7 @@ A macOS menu bar fork of [TipTour](https://github.com/milind-soni/tiptour-macos)
 
 Build from this branch using the instructions below. The upstream DMG does not contain Basalt support. On a Mac with Apple silicon and macOS 14.2 or later, open the built app and choose **Basalt** under **Settings → Voice**. Enter the HTTPS server URL and the loaded model ID, then click **Test and save**. This sends a sample request with fictitious controls and reports the time it took. The server must accept OpenAI-compatible chat completions without an API key and support disabled reasoning. The endpoint and model are stored in the app’s macOS preferences.
 
-Allow Microphone, Accessibility, Screen Recording and the screen content check. Reopen the same copy after granting Screen Recording. Click **Finish setup**.
+Allow Microphone, Accessibility, Screen Recording and the screen content check. When TipTour detects a new Screen Recording grant, choose **Restart Now** to reopen this copy at the permissions step. If you choose **Later** and the grant is still pending, use **Restart** beside Screen Recording. Click **Finish setup**.
 
 ## Try it
 

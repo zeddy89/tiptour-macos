@@ -1094,6 +1094,8 @@ final class CompanionManager: ObservableObject {
         overlayWindowManager.hideOverlay()
         shortcutTransitionCancellable?.cancel()
         highlightTransitionCancellable?.cancel()
+        screenRecordingProbe?.cancel()
+        screenRecordingProbe = nil
         accessibilityCheckTimer?.invalidate()
         accessibilityCheckTimer = nil
         voiceAudioPowerCancellable?.cancel()
@@ -1340,6 +1342,40 @@ final class CompanionManager: ObservableObject {
 
     // MARK: - Permissions
 
+    @Published private(set) var screenRecordingNeedsRestart = false
+    private var screenRecordingGrants = ScreenRecordingGrantTracker()
+    private var screenRecordingProbe: Task<Void, Never>?
+
+    func requestScreenRecordingPermission() {
+        screenRecordingGrants.requested(at: Date())
+        WindowPositionManager.requestScreenRecordingPermission()
+        refreshAllPermissions()
+    }
+
+    private func refreshScreenRecordingPermission() {
+        let currentAccess = WindowPositionManager.hasScreenRecordingPermission()
+        hasScreenRecordingPermission = currentAccess
+        if screenRecordingGrants.observe(currentAccess: currentAccess) {
+            screenRecordingNeedsRestart = screenRecordingGrants.needsRestart
+            ScreenRecordingRestart.offer()
+            return
+        }
+        screenRecordingNeedsRestart = screenRecordingGrants.needsRestart
+        guard !currentAccess, screenRecordingProbe == nil,
+              screenRecordingGrants.shouldProbe(
+                at: Date(), settingsActive: NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.systempreferences"
+              ) else { return }
+        screenRecordingProbe = Task { [weak self] in
+            let result = await ScreenRecordingProbe.check()
+            guard let self, !Task.isCancelled else { return }
+            self.screenRecordingProbe = nil
+            guard !self.hasScreenRecordingPermission else { return }
+            let shouldOffer = self.screenRecordingGrants.observe(currentAccess: false, freshAccess: result)
+            self.screenRecordingNeedsRestart = self.screenRecordingGrants.needsRestart
+            if shouldOffer { ScreenRecordingRestart.offer() }
+        }
+    }
+
     func refreshAllPermissions() {
         let previouslyHadAccessibility = hasAccessibilityPermission
         let previouslyHadScreenRecording = hasScreenRecordingPermission
@@ -1356,7 +1392,7 @@ final class CompanionManager: ObservableObject {
             globalHighlightShortcutMonitor.stop()
         }
 
-        hasScreenRecordingPermission = WindowPositionManager.hasScreenRecordingPermission()
+        refreshScreenRecordingPermission()
 
         let micAuthStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         hasMicrophonePermission = micAuthStatus == .authorized

@@ -291,12 +291,16 @@ struct PermissionRows: View {
                 .pointerCursor()
             }
 
-            permission("Screen Recording", icon: "macwindow",
-                       reason: companionManager.hasScreenRecordingPermission
-                           ? "Find controls on your screen."
-                           : "Find controls on your screen. Reopen TipTour after granting access.",
-                       isGranted: companionManager.hasScreenRecordingPermission) {
-                WindowPositionManager.requestScreenRecordingPermission()
+            if companionManager.screenRecordingNeedsRestart {
+                permission("Screen Recording", icon: "macwindow",
+                           reason: "Access granted. Restart to continue setup.",
+                           isGranted: false, buttonTitle: "Restart", action: ScreenRecordingRestart.restart)
+            } else {
+                permission("Screen Recording", icon: "macwindow",
+                           reason: "Find controls on your screen.",
+                           isGranted: companionManager.hasScreenRecordingPermission) {
+                    companionManager.requestScreenRecordingPermission()
+                }
             }
             if companionManager.hasScreenRecordingPermission {
                 permission("Screen Content", icon: "eye", reason: "Read the screen without picking a window each time.",
@@ -316,7 +320,7 @@ struct PermissionRows: View {
     }
 
     private func permission(_ title: String, icon: String, reason: String, isGranted: Bool,
-                            action: @escaping () -> Void) -> some View {
+                            buttonTitle: String = "Allow", action: @escaping () -> Void) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: icon).frame(width: 18, height: 18).foregroundStyle(DS.Colors.textSecondary)
             VStack(alignment: .leading, spacing: 4) {
@@ -332,9 +336,9 @@ struct PermissionRows: View {
                     .foregroundStyle(DS.Colors.success)
                     .accessibilityLabel("\(title) granted")
             } else {
-                Button("Allow", action: action)
+                Button(buttonTitle, action: action)
                     .pointerCursor()
-                    .accessibilityLabel("Allow \(title)")
+                    .accessibilityLabel("\(buttonTitle) \(title)")
             }
         }
     }

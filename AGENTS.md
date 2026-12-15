@@ -30,7 +30,7 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 
 | File | Purpose |
 | --- | --- |
-| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,600 lines) |
+| `TipTour/App/CompanionManager.swift` | Session, permissions, context, provider coordination and tool handling (~2,650 lines) |
 | `TipTour/Core/TipTourEngine.swift` | Grounding, execution, validation and harness facade |
 | `TipTour/Perception/LocalTargetContinuity.swift` | Validate detection geometry across refreshes (~20 lines) |
 | `TipTour/Actions/ActionExecutor.swift` | Driver gates, target pinning, selection and clipboard protections (~970 lines) |
@@ -59,8 +59,9 @@ TipTour is a voice-only menu bar app for macOS 14.2+ (`LSUIElement=true`). Contr
 | `TipTour/UI/CompanionPanelView.swift` | Setup, start/stop, quick controls and menu utilities (~275 lines) |
 | `TipTour/UI/TipTourSettingsView.swift` | Voice, actions, privacy, permissions and appearance (~340 lines) |
 | `TipTour/UI/BusinessHandCursorView.swift` | Pointer rendering and motion (~90 lines) |
+| `TipTour/Utilities/ScreenRecordingRestart.swift` | Permission-only subprocess, grant transitions and relaunch (~100 lines) |
 | `TipTour/Utilities/KeychainStore.swift` | Device-local provider credentials (~100 lines) |
-| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity tests (~350 lines) |
+| `TipTourTests/VoiceTests.swift` | Voice protocols, speech, decision providers and target continuity and permission transition tests (~400 lines) |
 | `scripts/test-voice.sh` | Isolated Swift test package (~20 lines) |
 
 See `docs/source-layout.md` for other directories.
